@@ -87,9 +87,13 @@ export class AuthMigrationService {
     for (const user of users) {
       const restricted = isRestricted(user);
       if (restricted) report.restricted++;
+      // jobId dedupes: re-running never queues a second email for a user.
+      const jobId = `transition-${user.id}`;
       if (dryRun) {
         const existing = await this.facade.findIdentity({ userId: user.id });
         existing ? report.existing++ : report.created++;
+        // The same count the real run reports, so the two can be compared
+        if (!restricted && !(await this.queue.getJob(jobId))) report.queued++;
         continue;
       }
       const { created } = await this.facade.upsertIdentity({
@@ -99,8 +103,6 @@ export class AuthMigrationService {
       created ? report.created++ : report.existing++;
       if (restricted) continue;
 
-      // jobId dedupes: re-running never queues a second email for a user.
-      const jobId = `transition-${user.id}`;
       if (!(await this.queue.getJob(jobId))) {
         await this.queue.add(
           { userId: user.id },
@@ -166,7 +168,7 @@ export class AuthTransitionProcessor {
       sentTo: user.email,
       ttlMs: AUTH_TOKEN_TTL_MS.INVITE,
     });
-    await this.mailer.sendTransition(user.email, issued.link, issued.code);
+    await this.mailer.sendTransition(user.email, issued.link);
     await this.events.record({
       type: AuthEventType.INVITE_SENT,
       userId: user.id,

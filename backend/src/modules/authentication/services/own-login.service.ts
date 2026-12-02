@@ -216,7 +216,7 @@ export class OwnLoginService {
         sentById: old.sentById,
       });
       if (type === AuthTokenType.INVITE) {
-        await this.mailer.sendInvite(state.email, issued.link, issued.code);
+        await this.mailer.sendInvite(state.email, issued.link);
       } else {
         await this.mailer.sendLogin({
           to: state.email,

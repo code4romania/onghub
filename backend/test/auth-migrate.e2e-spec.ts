@@ -62,7 +62,7 @@ describe('auth:migrate (O9)', () => {
       users: 3,
       created: 3,
       existing: 0,
-      queued: 0,
+      queued: 3, // what the real run will queue, so the two can be compared
       restricted: 0,
     });
     const [{ count }] = await ds.query(
@@ -112,6 +112,13 @@ describe('auth:migrate (O9)', () => {
     expect(testApp.mailbox.sent).toHaveLength(0); // held
     expect(await queue.isPaused()).toBe(true);
 
+    // A dry run now counts nothing new to queue: every email is already held
+    expect(await migration.migrate({ dryRun: true })).toMatchObject({
+      created: 0,
+      existing: 3,
+      queued: 0,
+    });
+
     const second = await migration.migrate({ dryRun: false });
     expect(second).toEqual({
       dryRun: false,
@@ -131,6 +138,8 @@ describe('auth:migrate (O9)', () => {
 
     const email = testApp.mailbox.last('pending@ong.ro');
     expect(email.subject).toMatch(/fără parolă/);
+    expect(email.context.code).toBeUndefined(); // link only, see AuthMailerService
+    expect(email.text).not.toMatch(/Cod:/);
     const token = new URL(email.context.cta.link).searchParams.get('token');
     await request(testApp.app.getHttpServer())
       .post('/auth/login-link')
@@ -161,7 +170,7 @@ describe('auth:migrate (O9)', () => {
       users: 5,
       created: 5,
       existing: 0,
-      queued: 0,
+      queued: 3,
       restricted: 2,
     });
     expect(await migration.migrate({ dryRun: false })).toEqual({

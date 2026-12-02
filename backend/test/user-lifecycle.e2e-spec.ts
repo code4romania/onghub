@@ -108,8 +108,10 @@ describe('user lifecycle without Cognito (O7)', () => {
     expect(testApp.cognito.calls).toEqual([]);
 
     const invite = testApp.mailbox.last('ion@ong.ro');
-    expect(invite.subject).toMatch(/invitat/);
-    expect(invite.context.code).toMatch(/^\d{6}$/);
+    expect(invite.subject).toMatch(/Invitație/);
+    // Only the link: a code works only from the browser that asked for it on /login
+    expect(invite.context.code).toBeUndefined();
+    expect(invite.text).not.toMatch(/Cod:/);
 
     await request(server())
       .post('/auth/login-link')
