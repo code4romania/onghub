@@ -1641,6 +1641,7 @@
       "AUTH_005": "The code or link is no longer valid. Use the latest code you received, in the browser where you asked for it, or ask for a new one.",
       "AUTH_006": "Too many wrong attempts. Ask for a new code.",
       "AUTH_010": "Too many requests. Try again in a minute.",
+      "AUTH_010_wait": "Too many codes were asked for this address (at most 1 a minute and 5 an hour). You can ask for a new one in {{minutes}} min.",
       "generic": "Something went wrong. Try again."
     },
     "link": {

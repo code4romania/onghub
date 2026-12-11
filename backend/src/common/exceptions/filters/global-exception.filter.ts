@@ -52,6 +52,17 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       stack,
     );
 
+    const retryAfterSeconds =
+      exception instanceof HttpException
+        ? (exception.getResponse() as Record<string, unknown>)?.[
+            'retryAfterSeconds'
+          ]
+        : undefined;
+    if (typeof retryAfterSeconds === 'number') {
+      responseToUser.retryAfterSeconds = retryAfterSeconds;
+      response.setHeader('Retry-After', String(retryAfterSeconds));
+    }
+
     response.status(status).json(responseToUser);
   }
 }

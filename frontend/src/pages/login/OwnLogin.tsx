@@ -5,7 +5,7 @@ import Header from '../../components/Header/Header';
 import { useAuthContext } from '../../contexts/AuthContext';
 import { safeReturnTo } from '../../common/auth/return-to';
 import { loginWithCode, requestLogin } from '../../services/auth/OwnAuth.service';
-import { authErrorMessage } from './auth-error';
+import { authErrorMessage, retryAfterSeconds } from './auth-error';
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const CODE = /^\d{6}$/;
@@ -64,6 +64,9 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
       }
     } catch (err) {
       setError(authErrorMessage(err, t));
+      // Limited (AUTH_010): "Send again" waits until the backend accepts a new request.
+      const wait = retryAfterSeconds(err);
+      if (wait) setCooldown(wait);
     } finally {
       setBusy(false);
     }
