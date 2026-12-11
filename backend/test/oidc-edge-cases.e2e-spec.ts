@@ -660,19 +660,20 @@ describe('OIDC edge cases (N1–N11)', () => {
     expect(rows).toEqual([{ user_id: userId, reason: 'ngohub_logout' }]);
   });
 
-  it('a login request refused by the rate limit answers as usual, sends nothing, and is journaled for support', async () => {
+  it('a login request refused by the rate limit says so (alike for known and unknown emails), sends nothing, and is journaled for support', async () => {
     const { userId } = await seedUser('ana@ong.ro');
     const ask = (email: string) =>
       request(server())
         .post('/auth/web/login/request')
         .set('X-Forwarded-For', ip())
         .send({ email });
-    const first = await ask('ana@ong.ro').expect(200);
-    const second = await ask('ana@ong.ro').expect(200); // 1 a minute
-    expect(second.body).toEqual(first.body);
+    await ask('ana@ong.ro').expect(200);
+    const known = await ask('ana@ong.ro').expect(429); // 1 a minute
     expect(testApp.mailbox.sent).toHaveLength(1);
     await ask('nimeni@ong.ro').expect(200);
-    await ask('nimeni@ong.ro').expect(200);
+    const unknown = await ask('nimeni@ong.ro').expect(429);
+    expect(known.body.code).toBe('AUTH_010');
+    expect(unknown.body.code).toBe('AUTH_010');
 
     const rows = await ds.query(
       `SELECT user_id, reason FROM auth_event

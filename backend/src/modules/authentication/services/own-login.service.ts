@@ -82,7 +82,10 @@ export class OwnLoginService {
     try {
       await this.rateLimit.assertCanIssueLogin(email);
     } catch (error) {
-      if (error instanceof AuthException && error.code === AuthErrorCode.AUTH_010)
+      if (
+        error instanceof AuthException &&
+        error.code === AuthErrorCode.AUTH_010
+      )
         await this.journalLimited(email, ip);
       throw error;
     }
