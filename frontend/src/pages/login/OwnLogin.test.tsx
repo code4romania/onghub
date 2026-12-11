@@ -149,4 +149,24 @@ describe('OwnLoginForm', () => {
       jest.useRealTimers();
     }
   });
+
+  it('too many codes for the address: says so with the wait, and "Send again" waits that long', async () => {
+    mocked.requestLogin
+      .mockResolvedValueOnce({ maskedEmail: 'a•••@ong.ro' })
+      .mockRejectedValueOnce({
+        response: { data: { code: 'AUTH_010', retryAfterSeconds: 1500 } },
+      });
+    renderForm();
+
+    await userEvent.type(screen.getByLabelText('Adresa de e-mail'), 'ana@ong.ro');
+    await userEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
+    await screen.findByLabelText('Codul din e-mail');
+    // Skip the normal one-minute wait: the limit comes from the second request.
+    await userEvent.click(screen.getByRole('button', { name: 'Folosește altă adresă' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Ai cerut prea multe coduri pentru această adresă (cel mult 1 pe minut și 5 pe oră). Poți cere unul nou peste 25 min.',
+    );
+  });
 });

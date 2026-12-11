@@ -1707,6 +1707,7 @@
       "AUTH_005": "Codul sau linkul nu mai este valabil. Folosește ultimul cod primit, în browserul în care l-ai cerut, sau cere unul nou.",
       "AUTH_006": "Prea multe încercări greșite. Cere un cod nou.",
       "AUTH_010": "Prea multe cereri. Încearcă din nou peste un minut.",
+      "AUTH_010_wait": "Ai cerut prea multe coduri pentru această adresă (cel mult 1 pe minut și 5 pe oră). Poți cere unul nou peste {{minutes}} min.",
       "generic": "A apărut o eroare. Încearcă din nou."
     },
     "link": {
