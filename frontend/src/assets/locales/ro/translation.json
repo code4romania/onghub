@@ -1695,6 +1695,8 @@
     "code": "Codul din e-mail",
     "verify": "Autentifică-te",
     "resend": "Trimite din nou",
+    "resend_wait": "Trimite din nou ({{seconds}}s)",
+    "resent": "Am trimis un cod nou la {{email}}. Codurile trimise înainte nu mai sunt valabile. Poți cere cel mult 5 coduri pe oră.",
     "other_email": "Folosește altă adresă",
     "or_link": "Poți folosi și butonul din e-mail, din același browser sau de pe alt dispozitiv.",
     "register": "Organizația ta nu are cont? Înregistreaz-o",
@@ -1702,7 +1704,7 @@
     "invalid_code": "Codul are 6 cifre.",
     "errors": {
       "AUTH_004": "Contul sau organizația ta este restricționată.",
-      "AUTH_005": "Codul sau linkul nu mai este valabil. Cere unul nou.",
+      "AUTH_005": "Codul sau linkul nu mai este valabil. Folosește ultimul cod primit, în browserul în care l-ai cerut, sau cere unul nou.",
       "AUTH_006": "Prea multe încercări greșite. Cere un cod nou.",
       "AUTH_010": "Prea multe cereri. Încearcă din nou peste un minut.",
       "generic": "A apărut o eroare. Încearcă din nou."
