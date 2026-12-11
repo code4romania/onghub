@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Header from '../../components/Header/Header';
 import { useAuthContext } from '../../contexts/AuthContext';
 import { safeReturnTo } from '../../common/auth/return-to';
 import { loginWithCode, requestLogin } from '../../services/auth/OwnAuth.service';
-import { authErrorMessage } from './auth-error';
+import { authErrorMessage, retryAfterSeconds } from './auth-error';
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const CODE = /^\d{6}$/;
+// The backend emits at most one login email a minute per address (auth-rate-limit.service.ts).
+export const RESEND_COOLDOWN_SECONDS = 60;
 
 interface OwnLoginFormProps {
   /** Called after a successful login instead of navigating (the interaction page). */
@@ -33,18 +35,38 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Shown after "Send again": a new code replaced the previous ones.
+  const [resent, setResent] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
 
-  const send = async (event?: React.FormEvent) => {
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((seconds) => seconds - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+
+  const send = async (event?: React.FormEvent, again = false) => {
     event?.preventDefault();
     setError('');
+    setResent(false);
     if (!EMAIL.test(email.trim())) return setError(t('invalid_email'));
     setBusy(true);
     try {
       const result = await requestLogin(email.trim(), interaction);
       setMaskedEmail(result.maskedEmail);
       setStep('code');
+      setCooldown(RESEND_COOLDOWN_SECONDS);
+      if (again) {
+        // The code typed so far belongs to a request that is no longer valid.
+        setCode('');
+        setResent(true);
+        document.getElementById('own-login-code')?.focus();
+      }
     } catch (err) {
       setError(authErrorMessage(err, t));
+      // Limited (AUTH_010): "Send again" waits until the backend accepts a new request.
+      const wait = retryAfterSeconds(err);
+      if (wait) setCooldown(wait);
     } finally {
       setBusy(false);
     }
@@ -114,8 +136,13 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
           </button>
           <p className="text-sm text-gray-600">{t('or_link')}</p>
           <div className="flex justify-between text-sm">
-            <button type="button" className="underline" onClick={() => send()} disabled={busy}>
-              {t('resend')}
+            <button
+              type="button"
+              className="underline disabled:no-underline disabled:text-gray-400"
+              onClick={() => send(undefined, true)}
+              disabled={busy || cooldown > 0}
+            >
+              {cooldown > 0 ? t('resend_wait', { seconds: cooldown }) : t('resend')}
             </button>
             <button
               type="button"
@@ -124,12 +151,18 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
                 setStep('email');
                 setCode('');
                 setError('');
+                setResent(false);
               }}
             >
               {t('other_email')}
             </button>
           </div>
         </form>
+      )}
+      {resent && !error && (
+        <p role="status" className="text-green-700 text-sm">
+          {t('resent', { email: maskedEmail })}
+        </p>
       )}
       {error && (
         <p role="alert" className="text-red-600 text-sm">

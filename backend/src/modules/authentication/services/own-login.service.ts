@@ -48,7 +48,8 @@ async function swallowRateLimit(fn: () => Promise<void>): Promise<boolean> {
 /**
  * NGO Hub's passwordless login (O6), the use cases of VIC 2.0's web realm in
  * one service. Requests always answer the same, so the API cannot tell who
- * has an account.
+ * has an account; the per-address rate limit counts every address alike, so
+ * its refusal is shown.
  */
 @Injectable()
 export class OwnLoginService {
@@ -76,10 +77,16 @@ export class OwnLoginService {
   ): Promise<RequestLoginResult> {
     const maskedEmail = this.tokens.maskEmail(email);
 
-    const limited = await swallowRateLimit(async () => {
-      // Before the lookup, so known and unknown addresses are limited alike.
+    // Before the lookup, so known and unknown addresses are limited alike: the refusal (AUTH_010,
+    // with retryAfterSeconds) is shown to the person and tells nothing about who has an account.
+    try {
       await this.rateLimit.assertCanIssueLogin(email);
-
+    } catch (error) {
+      if (error instanceof AuthException && error.code === AuthErrorCode.AUTH_010)
+        await this.journalLimited(email, ip);
+      throw error;
+    }
+    await swallowRateLimit(async () => {
       const state = await this.findOrCreateState(email);
       // userId stays null for unknown addresses; the email is never stored.
       await this.events.record({
@@ -103,7 +110,6 @@ export class OwnLoginService {
         clientName,
       });
     });
-    if (limited) await this.journalLimited(email, ip);
 
     return { maskedEmail };
   }

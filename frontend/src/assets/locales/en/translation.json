@@ -1630,6 +1630,8 @@
     "code": "Code from the email",
     "verify": "Sign in",
     "resend": "Send again",
+    "resend_wait": "Send again ({{seconds}}s)",
+    "resent": "We sent a new code to {{email}}. Codes sent before no longer work. You can ask for at most 5 codes an hour.",
     "other_email": "Use another address",
     "or_link": "You can also use the button in the email, in this browser or on another device.",
     "register": "Your organization has no account? Register it",
@@ -1637,9 +1639,10 @@
     "invalid_code": "The code has 6 digits.",
     "errors": {
       "AUTH_004": "Your account or organization is restricted.",
-      "AUTH_005": "The code is wrong or no longer valid. Check it or ask for a new one.",
+      "AUTH_005": "The code is wrong or no longer valid. Check it: use the latest code you received, in the browser where you asked for it, or ask for a new one.",
       "AUTH_006": "Too many wrong attempts. Ask for a new code.",
       "AUTH_010": "Too many requests. Try again in a minute.",
+      "AUTH_010_wait": "Too many codes were asked for this address (at most 1 a minute and 5 an hour). You can ask for a new one in {{minutes}} min.",
       "generic": "Something went wrong. Try again."
     },
     "link": {

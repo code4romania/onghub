@@ -1,12 +1,12 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../../common/config/i18n';
 import { AuthContext } from '../../contexts/AuthContext';
 import * as service from '../../services/auth/OwnAuth.service';
-import { OwnLoginForm } from './OwnLogin';
+import { OwnLoginForm, RESEND_COOLDOWN_SECONDS } from './OwnLogin';
 
 jest.mock('../../components/Header/Header', () => () => null);
 jest.mock('../../services/auth/OwnAuth.service', () => ({
@@ -107,5 +107,66 @@ describe('OwnLoginForm', () => {
     await userEvent.type(await screen.findByLabelText('Codul din e-mail'), '123456');
     await userEvent.click(screen.getByRole('button', { name: 'Autentifică-te' }));
     await waitFor(() => expect(onLoggedIn).toHaveBeenCalled());
+  });
+
+  it('send again: waits out the cooldown, clears the typed code and says the old codes stopped working', async () => {
+    jest.useFakeTimers();
+    try {
+      mocked.requestLogin.mockResolvedValue({ maskedEmail: 'a•••@ong.ro' });
+      renderForm();
+
+      fireEvent.change(screen.getByLabelText('Adresa de e-mail'), {
+        target: { value: 'ana@ong.ro' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
+      const codeInput = await screen.findByLabelText('Codul din e-mail');
+      fireEvent.change(codeInput, { target: { value: '123' } });
+
+      // Right after a code went out the backend would refuse another one (1 a minute).
+      const waiting = screen.getByRole('button', {
+        name: `Trimite din nou (${RESEND_COOLDOWN_SECONDS}s)`,
+      });
+      expect(waiting).toBeDisabled();
+
+      for (let second = 0; second < RESEND_COOLDOWN_SECONDS; second++) {
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+      }
+      const resend = screen.getByRole('button', { name: 'Trimite din nou' });
+      expect(resend).toBeEnabled();
+
+      fireEvent.click(resend);
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Am trimis un cod nou la a•••@ong.ro. Codurile trimise înainte nu mai sunt valabile.',
+      );
+      expect(mocked.requestLogin).toHaveBeenCalledTimes(2);
+      expect(screen.getByLabelText('Codul din e-mail')).toHaveValue('');
+      expect(
+        screen.getByRole('button', { name: `Trimite din nou (${RESEND_COOLDOWN_SECONDS}s)` }),
+      ).toBeDisabled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('too many codes for the address: says so with the wait, and "Send again" waits that long', async () => {
+    mocked.requestLogin
+      .mockResolvedValueOnce({ maskedEmail: 'a•••@ong.ro' })
+      .mockRejectedValueOnce({
+        response: { data: { code: 'AUTH_010', retryAfterSeconds: 1500 } },
+      });
+    renderForm();
+
+    await userEvent.type(screen.getByLabelText('Adresa de e-mail'), 'ana@ong.ro');
+    await userEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
+    await screen.findByLabelText('Codul din e-mail');
+    // Skip the normal one-minute wait: the limit comes from the second request.
+    await userEvent.click(screen.getByRole('button', { name: 'Folosește altă adresă' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Ai cerut prea multe coduri pentru această adresă (cel mult 1 pe minut și 5 pe oră). Poți cere unul nou peste 25 min.',
+    );
   });
 });

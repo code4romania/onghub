@@ -88,6 +88,22 @@ describe('own auth endpoints (O6)', () => {
     );
   });
 
+  it('a second code within the minute is refused with the wait, for known and unknown emails alike', async () => {
+    await seed('ana@ong.ro');
+    for (const email of ['ana@ong.ro', 'nobody@ong.ro']) {
+      await requestLogin(browser(), email).expect(200);
+      const limited = await requestLogin(browser(), email).expect(429);
+      expect(limited.body.code).toBe('AUTH_010');
+      expect(limited.body.retryAfterSeconds).toBeGreaterThan(0);
+      expect(limited.body.retryAfterSeconds).toBeLessThanOrEqual(60);
+      expect(limited.headers['retry-after']).toBe(
+        String(limited.body.retryAfterSeconds),
+      );
+    }
+    // Only the first request for the known address sent mail.
+    expect(testApp.mailbox.sent).toHaveLength(1);
+  });
+
   it('login with the link: session, refresh cookie, PENDING → ACTIVE, email verified; link works once', async () => {
     const { userId } = await seed('bob@ong.ro', { status: 'pending' });
     const b = browser();
@@ -241,13 +257,6 @@ describe('own auth endpoints (O6)', () => {
     );
     await call(forged).expect(401);
     await call(jwt.sign({ sub: 'not-a-uuid', sid: 'x' })).expect(401);
-  });
-
-  it('a second request within a minute answers the same but sends nothing', async () => {
-    await seed('ion@ong.ro');
-    await requestLogin(browser(), 'ion@ong.ro').expect(200);
-    await requestLogin(browser(), 'ion@ong.ro').expect(200);
-    expect(testApp.mailbox.to('ion@ong.ro')).toHaveLength(1);
   });
 
   it('resend from a used link sends a fresh login; unknown secrets are silent', async () => {

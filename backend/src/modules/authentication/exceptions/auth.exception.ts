@@ -38,11 +38,19 @@ const AUTH_ERRORS: Record<AuthErrorCode, { message: string; status: number }> =
     },
   };
 
-/** Body `{ message, errorCode }`, like every other NGO Hub business error. */
+/** Body `{ message, errorCode }`, like every other NGO Hub business error (AUTH_010 adds `retryAfterSeconds`). */
 export class AuthException extends HttpException {
-  constructor(public readonly code: AuthErrorCode) {
+  /** `retryAfterSeconds`: for AUTH_010, when the next request is allowed. */
+  constructor(
+    public readonly code: AuthErrorCode,
+    public readonly retryAfterSeconds?: number,
+  ) {
     super(
-      { message: AUTH_ERRORS[code].message, errorCode: code },
+      {
+        message: AUTH_ERRORS[code].message,
+        errorCode: code,
+        ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
+      },
       AUTH_ERRORS[code].status,
     );
   }

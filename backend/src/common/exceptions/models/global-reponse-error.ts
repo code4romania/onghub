@@ -8,6 +8,8 @@ interface IResponseError {
   path: string;
   method: string;
   stack: any;
+  /** Rate-limited requests (AUTH_010): seconds until the next one is allowed. */
+  retryAfterSeconds?: number;
 }
 
 export const GlobalResponseError: (

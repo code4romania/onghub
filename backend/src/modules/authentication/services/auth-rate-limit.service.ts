@@ -67,13 +67,21 @@ export class AuthRateLimitService {
       return key;
     });
     const results = await pipeline.exec();
-    const exceeded = keys.some((_, index) => {
+    // Seconds until every exceeded window has rolled over (the windows are fixed, aligned to the clock).
+    let retryAfterSeconds = 0;
+    keys.forEach((_, index) => {
       const [error, count] = results[index * 2];
       if (error) throw error;
-      return Number(count) > windows[index].limit;
+      const window = windows[index];
+      if (Number(count) > window.limit) {
+        retryAfterSeconds = Math.max(
+          retryAfterSeconds,
+          window.seconds - (now % window.seconds),
+        );
+      }
     });
-    if (exceeded) {
-      throw new AuthException(AuthErrorCode.AUTH_010);
+    if (retryAfterSeconds > 0) {
+      throw new AuthException(AuthErrorCode.AUTH_010, retryAfterSeconds);
     }
   }
 }
