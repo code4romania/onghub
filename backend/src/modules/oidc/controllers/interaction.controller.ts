@@ -22,6 +22,7 @@ import {
   OIDC_PROVIDER,
 } from '../oidc.constants';
 import { OidcAccountSource } from '../oidc-account-source.interface';
+import { applicationIdOf } from '../oidc.provider-factory';
 import {
   AuthEventService,
   AuthEventType,
@@ -68,7 +69,17 @@ export class InteractionController {
     const sessionId = ctx.cookies.get(name, cookieOptions);
     if (sessionId) {
       const session = await provider.Session.find(sessionId);
-      await session?.destroy();
+      if (session) {
+        await session.destroy();
+        // The SPA's logout ends the session here, not at the provider's
+        // end_session endpoint, so its journal event is written here too.
+        await this.events?.record({
+          type: AuthEventType.OIDC_SESSION_ENDED,
+          userId: Number(session.accountId) || null,
+          reason: 'ngohub_logout',
+          ip: req.ip,
+        });
+      }
     }
     ctx.cookies.set(name, null, cookieOptions);
   }
@@ -126,14 +137,23 @@ export class InteractionController {
       });
     }
 
-    // Decision 5: NGO Hub only checks user + organization ACTIVE. NGO Hub
-    // shows the reason; the client only learns `access_denied`.
-    if (!(await this.accounts.findActive(String(userId)))) {
+    // User + organization ACTIVE, and for a client linked to an application
+    // that app's access rules (decision 5, revised). The same check as the
+    // provider's findAccount. NGO Hub shows the reason; the client only
+    // learns `access_denied`.
+    const clientId = String(details.params.client_id ?? '');
+    const applicationId = applicationIdOf(
+      await this.oidc.Client.find(clientId),
+    );
+    if (!(await this.accounts.findActive(String(userId), applicationId))) {
+      const reason =
+        (await this.accounts.denialReason?.(String(userId), applicationId)) ??
+        'account_inactive';
       await this.events?.record({
         type: AuthEventType.OIDC_INTERACTION_DENIED,
         userId,
-        clientId: String(details.params.client_id ?? ''),
-        reason: 'account_inactive',
+        clientId,
+        reason,
         ip: req.ip,
       });
       const redirectTo = await this.oidc.interactionResult(
@@ -142,7 +162,7 @@ export class InteractionController {
         { error: 'access_denied', error_description: 'End-User denied access' },
         { mergeWithLastSubmission: false },
       );
-      return { redirectTo, denied: 'account_inactive' };
+      return { redirectTo, denied: reason };
     }
 
     const redirectTo = await this.oidc.interactionResult(

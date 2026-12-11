@@ -18,14 +18,37 @@ const page = (title: string, body: string) =>
   `</head><body><h1>${title}</h1>${body}</body></html>`;
 const DAY = 24 * 60 * MINUTE;
 
+/** The NGO Hub application a provider client belongs to, if any. */
+export function applicationIdOf(client: unknown): number | null {
+  const id = (client as Record<string, unknown> | undefined)?.application_id;
+  return Number.isInteger(id) ? (id as number) : null;
+}
+
 /** Scopes a client may ever get. */
-export const SUPPORTED_SCOPES = ['openid', 'email', 'profile', 'organization'];
+export const SUPPORTED_SCOPES = [
+  'openid',
+  'email',
+  'profile',
+  'phone',
+  'organization',
+];
 
 /**
- * Library default policy + one check: the library only re-prompts login when
- * the session has no accountId. When findAccount rejects the session's account
- * (user/organization no longer ACTIVE) we must ask for login again too,
- * otherwise the next /oidc/auth crashes in the consent prompt.
+ * Library default policy + two checks on the login prompt:
+ *
+ * - account_unavailable: the library only re-prompts login when the session
+ *   has no accountId. When findAccount rejects the session's account
+ *   (user/organization no longer ACTIVE) we must ask for login again too,
+ *   otherwise the next /oidc/auth crashes in the consent prompt.
+ * - ngohub_session (N6): the issuer's `_session` cookie outlives the NGO Hub
+ *   login it came from (an expired refresh, cleared storage, another person
+ *   logging in without the logout call). Trusting it alone gave the next
+ *   person in that browser the previous account. So every authorization
+ *   request goes through the interaction page, which finishes on its own with
+ *   whoever is logged in to NGO Hub now (POST /interaction/:uid/login, Bearer
+ *   wins): one automatic redirect instead of silent SSO. Not asked again when
+ *   the interaction has just answered (`result.login`), like max_age.
+ *   prompt=none therefore answers login_required.
  */
 export function buildInteractionPolicy(policyNs: typeof InteractionPolicyNs) {
   const { base, Check } = policyNs;
@@ -40,6 +63,18 @@ export function buildInteractionPolicy(policyNs: typeof InteractionPolicyNs) {
           ctx.oidc.session.accountId && !ctx.oidc.account
             ? Check.REQUEST_PROMPT
             : Check.NO_NEED_TO_PROMPT,
+      ),
+    );
+  policy
+    .get('login')
+    .checks.add(
+      new Check(
+        'ngohub_session',
+        'the NGO Hub login in this browser decides who signs in',
+        (ctx) =>
+          ctx.oidc.result?.login
+            ? Check.NO_NEED_TO_PROMPT
+            : Check.REQUEST_PROMPT,
       ),
     );
   return policy;
@@ -118,7 +153,9 @@ export function buildOidcConfiguration(
       userinfoSigningAlgValues: ['RS256'],
     },
     extraClientMetadata: {
-      properties: ['first_party'],
+      // application_id: the NGO Hub application the client belongs to; when
+      // set, a login also needs the app's access rules (see findAccount).
+      properties: ['first_party', 'application_id'],
       validator(_ctx, key, value) {
         if (
           key === 'first_party' &&
@@ -126,6 +163,14 @@ export function buildOidcConfiguration(
           typeof value !== 'boolean'
         ) {
           throw new Error('first_party must be a boolean');
+        }
+        if (
+          key === 'application_id' &&
+          value !== undefined &&
+          value !== null &&
+          !Number.isInteger(value)
+        ) {
+          throw new Error('application_id must be an integer');
         }
       },
     },
@@ -135,6 +180,7 @@ export function buildOidcConfiguration(
       openid: ['sub'],
       email: ['email', 'email_verified'],
       profile: ['name'],
+      phone: ['phone_number'],
       organization: ['organization'],
     },
     conformIdTokenClaims: true, // ID token carries only `sub`; the rest via /oidc/me
@@ -165,9 +211,14 @@ export function buildOidcConfiguration(
     },
 
     // Runs on every /oidc/auth (incl. existing sessions) and on /oidc/me:
-    // a restricted user or organization is cut off on the next request.
-    async findAccount(_ctx, sub) {
-      const account = await accounts.findActive(sub);
+    // a restricted user or organization, or an app the user may no longer use,
+    // is cut off on the next request. Same check as the interaction login
+    // (otherwise one would accept what the other refuses: a redirect loop).
+    async findAccount(ctx, sub) {
+      const account = await accounts.findActive(
+        sub,
+        applicationIdOf(ctx?.oidc?.client),
+      );
       if (!account) return undefined;
       return {
         accountId: String(account.id),
@@ -184,6 +235,9 @@ export function buildOidcConfiguration(
             email: account.email,
             email_verified: account.emailVerified,
             name: account.name,
+            // The NGO Hub user's own phone (E.164); the library sends it only
+            // with the `phone` scope.
+            phone_number: account.phone ?? null,
             ...(organization ? { organization } : {}),
           };
         },

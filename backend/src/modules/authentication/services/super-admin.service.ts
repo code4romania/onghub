@@ -86,6 +86,21 @@ export class SuperAdminService {
       .getOne();
     if (!user) throw new Error(`no super admin with email ${email}`);
 
+    // Nothing but the database could bring a super admin back: keep one active.
+    if (user.status === UserStatus.ACTIVE) {
+      const othersActive = await users
+        .createQueryBuilder('user')
+        .where('user.role = :role', { role: Role.SUPER_ADMIN })
+        .andWhere('user.status = :status', { status: UserStatus.ACTIVE })
+        .andWhere('user.id <> :id', { id: user.id })
+        .getCount();
+      if (!othersActive) {
+        throw new Error(
+          `${email} is the last active super admin: add another one first`,
+        );
+      }
+    }
+
     user.status = UserStatus.RESTRICTED;
     await users.save(user);
     await this.userLogin.revokeAccess([user.id]);

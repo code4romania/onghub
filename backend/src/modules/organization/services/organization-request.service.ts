@@ -211,9 +211,9 @@ export class OrganizationRequestService {
   ) {
     try {
       // 1. Check if the admin email is not in the user table already (is unique).
-      const foundProfile = await this.userService.findOne({
-        where: { email: createReqDto.admin.email },
-      });
+      const foundProfile = await this.userService.findByEmail(
+        createReqDto.admin.email,
+      );
 
       // 2. There is already and admin with the email address
       if (foundProfile) {

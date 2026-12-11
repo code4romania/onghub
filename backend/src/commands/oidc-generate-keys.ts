@@ -86,7 +86,9 @@ export function rotateOidcJwks(
   if (keys.length < 2) throw new Error('no standby key to promote');
   if (keys.length > 2) throw new Error('trim the old key first (--trim-oidc)');
   const [signing, standby] = keys;
-  const next = oidcJwk(`ngohub-oidc-${env}-${now.toISOString().slice(0, 10)}`);
+  // Date and time: a second rotation the same day (a leaked key) gets its own kid.
+  const stamp = now.toISOString().slice(0, 19).replace(/:/g, '');
+  const next = oidcJwk(`ngohub-oidc-${env}-${stamp}`);
   if (keys.some((k) => k.kid === next.kid)) {
     throw new Error(`a key ${next.kid} exists already`);
   }

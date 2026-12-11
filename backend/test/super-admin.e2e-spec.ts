@@ -111,6 +111,8 @@ describe('super admins (plan 5.5): the command, journal and shorter sessions', (
   it('removing restricts the super admin and ends their sessions at once, journaled; the list shows it', async () => {
     const added = await superAdmins.add({ email: 'sef@code4.ro', name: 'Șef' });
     const { agent } = await loginWithInvite('sef@code4.ro');
+    await superAdmins.add({ email: 'alt@code4.ro', name: 'Alt' });
+    await loginWithInvite('alt@code4.ro');
 
     await superAdmins.remove('sef@code4.ro');
 
@@ -125,11 +127,30 @@ describe('super admins (plan 5.5): the command, journal and shorter sessions', (
       [added.id],
     );
     expect(count).toBe(1);
-    expect(await superAdmins.list()).toEqual([
-      expect.objectContaining({ email: 'sef@code4.ro', status: 'restricted' }),
-    ]);
+    expect(await superAdmins.list()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          email: 'sef@code4.ro',
+          status: 'restricted',
+        }),
+        expect.objectContaining({ email: 'alt@code4.ro', status: 'active' }),
+      ]),
+    );
     await expect(superAdmins.remove('nobody@code4.ro')).rejects.toThrow(
       /no super admin/,
     );
+  });
+
+  it('refuses to remove the last active super admin', async () => {
+    await superAdmins.add({ email: 'sef@code4.ro', name: 'Șef' });
+    await loginWithInvite('sef@code4.ro');
+
+    await expect(superAdmins.remove('sef@code4.ro')).rejects.toThrow(
+      /last active super admin/,
+    );
+    const [{ status }] = await ds.query(
+      `SELECT status FROM "user" WHERE email = 'sef@code4.ro'`,
+    );
+    expect(status).toBe('active');
   });
 });

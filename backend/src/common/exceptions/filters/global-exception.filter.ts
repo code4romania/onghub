@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { TypeORMError, QueryFailedError } from 'typeorm';
+import { scrubUrl } from '../../helpers/sentry-scrub';
 import { GlobalResponseError } from '../models/global-reponse-error';
 
 @Catch()
@@ -23,12 +24,6 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let code = 'HttpException';
     let stack = {};
 
-    Logger.error(
-      message,
-      (exception as any).stack,
-      `${request.method} ${request.url}`,
-    );
-
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
 
     if (exception instanceof HttpException) {
@@ -42,6 +37,16 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       code = (exception as any).code;
     } else {
       status = HttpStatus.INTERNAL_SERVER_ERROR;
+    }
+
+    // 4xx is the client's mistake or a refusal (a wrong code, a used link, a
+    // rate limit): a warning, not an error that pages someone. 5xx and database
+    // errors (answered 422, but usually a bug) stay errors.
+    const context = `${request.method} ${scrubUrl(request.url)}`;
+    if (status >= 500 || exception instanceof TypeORMError) {
+      Logger.error(message, (exception as any).stack, context);
+    } else {
+      Logger.warn(message, context);
     }
 
     const responseToUser = GlobalResponseError(

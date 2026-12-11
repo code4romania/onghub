@@ -287,7 +287,7 @@ describe('OIDC provider (e2e spike)', () => {
     expect(cb.searchParams.get('error_description')).not.toMatch(/active/i);
   });
 
-  it('existing session: SSO without prompt, but re-prompts once the account is restricted', async () => {
+  it('existing session: never signs in on its own; every request goes through the interaction (N6)', async () => {
     const { agent, verifier } = await authorize();
     expect(verifier).toBeDefined();
 
@@ -304,9 +304,12 @@ describe('OIDC provider (e2e spike)', () => {
         code_challenge_method: 'S256',
       });
 
+    // The interaction page finishes with whoever is logged in to NGO Hub now, not the session's account.
     const sso = await again();
     expect(sso.status).toBe(303);
-    expect(new URL(sso.headers.location).searchParams.get('code')).toBeTruthy();
+    expect(sso.headers.location).toMatch(
+      /^http:\/\/localhost:3000\/interaction\//,
+    );
 
     accounts.active.delete('42');
     const blocked = await again();

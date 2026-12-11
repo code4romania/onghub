@@ -7,7 +7,7 @@ import {
   useRotateOidcClientSecretMutation,
 } from '../../../services/application/OidcClient.service';
 
-const SCOPES = ['openid', 'email', 'profile', 'organization'];
+const SCOPES = ['openid', 'email', 'profile', 'phone', 'organization'];
 const CLIENT_ID = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 
 const lines = (value: string): string[] =>
@@ -16,10 +16,13 @@ const lines = (value: string): string[] =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-// The API's message for a refused request (e.g. a redirect URI that is not https).
-const apiMessage = (error: any): string | undefined => {
-  const message = error?.response?.data?.message;
-  return Array.isArray(message) ? message.join(', ') : message;
+// The API's refusal (e.g. a redirect URI that is not https): translated by its
+// code (the API answers it as `code`); the API's own message only for a code
+// with no translation.
+const apiMessage = (error: any, t: (key: string[]) => string): string | undefined => {
+  const data = error?.response?.data;
+  const message = Array.isArray(data?.message) ? data.message.join(', ') : data?.message;
+  return data?.code ? t([`errors.${data.code}`, message ?? 'errors.generic']) : message;
 };
 
 /**
@@ -56,7 +59,7 @@ const OidcClientPanel = ({ applicationId }: { applicationId: string }) => {
       },
       {
         onSuccess: setSecret,
-        onError: (err) => setError(apiMessage(err) ?? t('errors.generic')),
+        onError: (err) => setError(apiMessage(err, t) ?? t('errors.generic')),
       },
     );
   };
@@ -66,7 +69,7 @@ const OidcClientPanel = ({ applicationId }: { applicationId: string }) => {
     setConfirmRotate(false);
     rotate.mutate(undefined, {
       onSuccess: setSecret,
-      onError: (err) => setError(apiMessage(err) ?? t('errors.generic')),
+      onError: (err) => setError(apiMessage(err, t) ?? t('errors.generic')),
     });
   };
 

@@ -76,6 +76,31 @@ describe('OIDC client panel (O15)', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it("shows the API's refusal in Romanian by its code; an unknown code keeps the API's message", async () => {
+    api.get.mockResolvedValue({ data: { client: null } });
+    // The API's real error shape: { statusCode, message, code, ... }
+    const refuse = (code: string, message: string) =>
+      api.post.mockRejectedValueOnce({
+        response: { status: 409, data: { statusCode: 409, message, code } },
+      });
+    refuse('OIDC_CLIENT_ID_TAKEN', 'This client ID is already in use');
+    refuse('SOMETHING_NEW', 'Something new went wrong');
+    renderPanel();
+
+    fireEvent.change(await screen.findByPlaceholderText('vic'), { target: { value: 'vic' } });
+    fireEvent.change(screen.getByPlaceholderText('https://vic.example.ro/login/ngohub/callback'), {
+      target: { value: 'https://vic.test/login/ngohub/callback' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Creează clientul' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Acest client ID este deja folosit.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Creează clientul' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Something new went wrong'),
+    );
+  });
+
   it('rotating asks for confirmation, then shows the new secret', async () => {
     api.get.mockResolvedValue({ data: { client: CLIENT } });
     api.post.mockResolvedValue({ data: { clientId: 'vic', clientSecret: 'new-secret' } });

@@ -84,7 +84,7 @@
     "close": {
       "account": "Închide contul",
       "title": "Confirmă închiderea contului",
-      "description": "După închiderea contului NGO Hub nu vei mai avea acces în aplicațiile puse la dispoziție prin intermediul acestui portal. Dacă dorești să închizi contul definitiv, apasă butonul de mai jos iar echipa noastră te va contacta pentru a finaliza procesul."
+      "description": "Contul tău NGO Hub va fi șters imediat, împreună cu accesul în aplicațiile puse la dispoziție prin intermediul acestui portal, și vei fi deconectat. Acțiunea nu poate fi anulată."
     },
     "inactive": "Ups! Contul tău este inactiv.",
     "no_access": "Nu mai ai access în NGO Hub. Pentru mai multe detalii, contactează administratorul platformei",
@@ -890,7 +890,7 @@
       "restrict_success": "Acces restricționat pentru utilizatorul",
       "date": "Data adăugării",
       "confirmation": "Confirmă ștergerea utilizatorului",
-      "description": "După ștergerea utilizatorului, acesta nu va mai avea acces în NGO Hug și toate informațiile despre acel cont vor fi eliminate.",
+      "description": "După ștergerea utilizatorului, acesta nu va mai avea acces în NGO Hub și toate informațiile despre acel cont vor fi eliminate.",
       "download": "Descarcă tabelul",
       "access_to_app": "Acces la aplicații"
     },
@@ -898,12 +898,13 @@
       "title": "Lista cu invitații",
       "load_error": "Eroare la încărcarea invitațiilor",
       "resend_error": "Eroare la retrimiterea invitației",
+      "resend_too_soon": "Invitația a fost trimisă de curând. O poți retrimite după 10 minute, de cel mult 5 ori pe zi.",
       "remove_error": "Eroare la ștergerea utilizatorului",
       "resend_success": "Invitație re-trimisă cu succes",
       "resend": "Retrimite",
       "remove_success": "S-a șters cu succes utilizatorul",
       "confirmation": "Confirmă ștergerea utilizatorului",
-      "description": "După ștergerea utilizatorului, acesta nu va mai avea acces în NGO Hug și toate informațiile despre acel cont vor fi eliminate."
+      "description": "După ștergerea utilizatorului, acesta nu va mai avea acces în NGO Hub și toate informațiile despre acel cont vor fi eliminate."
     },
     "create_org": {
       "title": "Persoana de contact în relația cu NGO Hub"
@@ -1702,7 +1703,7 @@
     "invalid_code": "Codul are 6 cifre.",
     "errors": {
       "AUTH_004": "Contul sau organizația ta este restricționată.",
-      "AUTH_005": "Codul sau linkul nu mai este valabil. Cere unul nou.",
+      "AUTH_005": "Codul nu este corect sau nu mai este valabil. Verifică-l sau cere unul nou.",
       "AUTH_006": "Prea multe încercări greșite. Cere un cod nou.",
       "AUTH_010": "Prea multe cereri. Încearcă din nou peste un minut.",
       "generic": "A apărut o eroare. Încearcă din nou."
@@ -1722,6 +1723,12 @@
       "redirecting": "Te întoarcem în {{client}}...",
       "login_first": "Autentifică-te în NGO Hub pentru a continua în {{client}}.",
       "denied": "Contul tău NGO Hub nu poate fi folosit pentru {{client}} acum (utilizator sau organizație inactivă).",
+      "denied_no_organization": "Contul tău NGO Hub nu aparține unei organizații, așa că nu poate fi folosit pentru {{client}}.",
+      "denied_application_unavailable": "{{client}} nu este disponibilă acum în NGO Hub.",
+      "denied_application_not_added": "Organizația ta nu a adăugat {{client}} în NGO Hub. Un administrator o poate adăuga din „Toate aplicațiile”.",
+      "denied_application_pending": "Cererea organizației tale pentru {{client}} așteaptă aprobarea NGO Hub.",
+      "denied_application_restricted": "Accesul organizației tale la {{client}} este restricționat în NGO Hub.",
+      "denied_application_not_granted": "Administratorul organizației tale nu ți-a dat acces la {{client}} în NGO Hub.",
       "back": "Înapoi la {{client}}",
       "cancel": "Anulează",
       "expired": "Cererea de autentificare a expirat. Întoarce-te în aplicație și încearcă din nou."
@@ -1757,7 +1764,15 @@
     "errors": {
       "client_id": "Client ID: 3–64 caractere, litere mici, cifre și cratime.",
       "redirect_required": "Adaugă cel puțin un URI de redirect.",
-      "generic": "Nu am putut salva clientul."
+      "generic": "Nu am putut salva clientul.",
+      "OIDC_CLIENT_ID_TAKEN": "Acest client ID este deja folosit.",
+      "OIDC_CLIENT_EXISTS": "Aplicația are deja un client.",
+      "OIDC_CLIENT_INVALID_REDIRECT": "URI-urile de redirect trebuie să fie adrese https exacte (sau http://localhost), fără # și fără utilizator sau parolă.",
+      "OIDC_CLIENT_REDIRECT_REQUIRED": "Adaugă cel puțin un URI de redirect.",
+      "OIDC_CLIENT_INVALID_SCOPES": "Scope-uri invalide: openid este obligatoriu.",
+      "OIDC_CLIENT_INDEPENDENT_APP": "O aplicație independentă nu are autentificare prin NGO Hub: schimb-o mai întâi în simplă sau standalone.",
+      "OIDC_CLIENT_NOT_FOUND": "Aplicația nu are client.",
+      "OIDC_APPLICATION_NOT_FOUND": "Aplicația nu a fost găsită."
     },
     "yes": "Da",
     "no": "Nu"

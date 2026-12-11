@@ -83,7 +83,7 @@
     "close": {
       "account": "Close account",
       "title": "Confirm account closure",
-      "description": "After closing your NGO Hub account you will no longer have access to the applications made available through this portal. If you wish to close your account permanently, click the button below and our team will contact you to complete the process."
+      "description": "Your NGO Hub account will be deleted immediately, together with your access to the applications made available through this portal, and you will be logged out. This cannot be undone."
     },
     "inactive": "Oops! Your account is inactive.",
     "no_access": "You no longer have access to ONGHub. For more details, contact the platform administrator",
@@ -842,7 +842,7 @@
       "restrict_success": "Restricted user access",
       "date": "Date added",
       "confirmation": "Confirm user deletion",
-      "description": "After deleting the user, they will no longer have access to NGO Hug and all information about that account will be deleted.",
+      "description": "After deleting the user, they will no longer have access to NGO Hub and all information about that account will be deleted.",
       "download": "Download table",
       "access_to_app": "Access to applications"
     },
@@ -850,12 +850,13 @@
       "title": "Invitation list",
       "load_error": "Error loading invitations",
       "resend_error": "Error resending the invitation",
+      "resend_too_soon": "The invitation was sent recently. You can resend it after 10 minutes, at most 5 times a day.",
       "remove_error": "User deletion error",
       "resend_success": "Invitation successfully re-sent",
       "resend": "Forward",
       "remove_success": "User successfully deleted",
       "confirmation": "Confirm user deletion",
-      "description": "After deleting the user, they will no longer have access to NGO Hug and all information about that account will be deleted."
+      "description": "After deleting the user, they will no longer have access to NGO Hub and all information about that account will be deleted."
     },
     "create_org": {
       "title": "Contact person in relation with NGO Hub"
@@ -1636,7 +1637,7 @@
     "invalid_code": "The code has 6 digits.",
     "errors": {
       "AUTH_004": "Your account or organization is restricted.",
-      "AUTH_005": "The code or link is no longer valid. Ask for a new one.",
+      "AUTH_005": "The code is wrong or no longer valid. Check it or ask for a new one.",
       "AUTH_006": "Too many wrong attempts. Ask for a new code.",
       "AUTH_010": "Too many requests. Try again in a minute.",
       "generic": "Something went wrong. Try again."
@@ -1656,6 +1657,12 @@
       "redirecting": "Taking you back to {{client}}...",
       "login_first": "Sign in to NGO Hub to continue to {{client}}.",
       "denied": "Your NGO Hub account cannot be used for {{client}} right now (inactive user or organization).",
+      "denied_no_organization": "Your NGO Hub account does not belong to an organization, so it cannot be used for {{client}}.",
+      "denied_application_unavailable": "{{client}} is not available in NGO Hub right now.",
+      "denied_application_not_added": "Your organization has not added {{client}} in NGO Hub. An admin can add it from \"All applications\".",
+      "denied_application_pending": "Your organization's request for {{client}} is waiting for NGO Hub's approval.",
+      "denied_application_restricted": "Your organization's access to {{client}} is restricted in NGO Hub.",
+      "denied_application_not_granted": "Your organization's admin has not given you access to {{client}} in NGO Hub.",
       "back": "Back to {{client}}",
       "cancel": "Cancel",
       "expired": "This sign-in request expired. Go back to the app and try again."
@@ -1691,7 +1698,15 @@
     "errors": {
       "client_id": "Client ID: 3–64 characters, lower-case letters, digits and dashes.",
       "redirect_required": "Add at least one redirect URI.",
-      "generic": "Could not save the client."
+      "generic": "Could not save the client.",
+      "OIDC_CLIENT_ID_TAKEN": "This client ID is already in use.",
+      "OIDC_CLIENT_EXISTS": "The application already has a client.",
+      "OIDC_CLIENT_INVALID_REDIRECT": "Redirect URIs must be exact https URLs (or http://localhost), with no # and no user or password.",
+      "OIDC_CLIENT_REDIRECT_REQUIRED": "Add at least one redirect URI.",
+      "OIDC_CLIENT_INVALID_SCOPES": "Invalid scopes: openid is required.",
+      "OIDC_CLIENT_INDEPENDENT_APP": "An independent application has no NGO Hub login: make it simple or standalone first.",
+      "OIDC_CLIENT_NOT_FOUND": "The application has no client.",
+      "OIDC_APPLICATION_NOT_FOUND": "Application not found."
     },
     "yes": "Yes",
     "no": "No"

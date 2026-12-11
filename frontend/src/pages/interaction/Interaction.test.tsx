@@ -113,6 +113,28 @@ describe('Interaction page', () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it('denied for an app the organization never added, or an employee without it: says so', async () => {
+    mocked.ensureAccessToken.mockResolvedValue('tok');
+    mocked.finishInteraction.mockResolvedValue({
+      redirectTo: 'https://vic.test/cb?error=access_denied',
+      denied: 'application_not_added',
+    });
+    renderPage(true);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Organizația ta nu a adăugat VIC în NGO Hub',
+    );
+  });
+
+  it('denied for a reason the page does not know: the general message', async () => {
+    mocked.ensureAccessToken.mockResolvedValue('tok');
+    mocked.finishInteraction.mockResolvedValue({
+      redirectTo: 'https://vic.test/cb?error=access_denied',
+      denied: 'something_new',
+    });
+    renderPage(true);
+    expect(await screen.findByRole('alert')).toHaveTextContent('nu poate fi folosit pentru VIC');
+  });
+
   it('expired interaction', async () => {
     mocked.getInteraction.mockRejectedValue(new Error('404'));
     renderPage(true);

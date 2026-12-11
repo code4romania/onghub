@@ -28,9 +28,42 @@ Status: **works**; built out in O10–O15 on `feat/ngohub-own-auth` (26 November
 6. **No `loadExistingGrant` auto-consent by default.** First-party clients (`first_party` extra metadata) get a grant for exactly the requested scopes, and the library has already filtered those by the client's `scope`.
 7. Booting the real app with `backend/.env` points at the **staging RDS** (`migrationsRun: true`). Local runs must override `DATABASE_*`. For the smoke test I used a throwaway local `onghub_spike` DB.
 
+## Logging out
+
+The two logouts are separate, on purpose:
+
+- **Logging out of NGO Hub** ends the NGO Hub session and the browser's OIDC session (`POST /interaction/session/end`, journaled `oidc.session.ended`, reason `ngohub_logout`). An app session already open, like VIC's, is not touched: it lasts until it expires or the person logs out there. NGO Hub never gives apps refresh tokens, so it cannot end them; the next login through NGO Hub asks for a new NGO Hub login.
+- **Logging out of an app (VIC)** ends that app's session only. The NGO Hub session stays, but the app's next "Continue with NGO Hub" sends `prompt=login`, so NGO Hub asks for a fresh login instead of letting the next person on a shared computer straight in.
+
+To end every session of a person, restrict or delete them in NGO Hub (access ends at the next request to NGO Hub) and disable them in the app.
+
+## Client display name
+
+The login page and email name the client: "în VIC prin NGO Hub". A client linked to an application uses the application's name. A client without one (VIC's, registered from the command line) uses `oidc_client.name` (migration `OidcClientName1795620000002`), else its `client_id`. Name an existing client with:
+
+    npm run oidc:register-client -- --client-id vic --rename "VIC"
+
+New ones take `--name "VIC"`.
+
+## App access rules (O16)
+
+A client linked to an NGO Hub application (`oidc_client.application_id`, sent to the provider as the `application_id` client metadata) gets that application's access rules on every login. They are the rules of the old public `POST /hasAccess`, looked up by NGO Hub ids (`sub` = `user.id`, `application.id`) instead of Cognito ids, so they work for users created after the switch and outlive Cognito. `UserApplicationService.accessDenial` holds them; `findAccount` (every `/oidc/auth` and `/oidc/me`) and the interaction login call the same function, so one can never accept what the other refuses (that would be a redirect loop).
+
+| Rule | Refusal shown in NGO Hub (`denied`) |
+|---|---|
+| user active, organization active | `account_inactive` |
+| has an organization (super admins do not) | `no_organization` |
+| application exists (not soft-deleted), is `active` and not `independent` (an app without NGO Hub login, which organizations never add; no client can be created for one) | `application_unavailable` |
+| the organization added it (`ong_application` active) | `application_not_added` (none, or `pending-removal`), `application_pending`, `application_restricted` |
+| anyone but an admin needs it from the admin (`user_ong_application` active) | `application_not_granted` |
+
+The client still only gets `access_denied` (point 5). A client not linked to an application (VIC today) keeps the account rules only. Clients get no refresh tokens, so a withdrawn access takes effect at the next login through NGO Hub, and `/oidc/me` refuses at once; the app's own session is the app's to end. Deleting an application deletes its client (`ON DELETE CASCADE`); a soft-deleted one refuses as unavailable.
+
+`POST /hasAccess` is unchanged and still keyed on Cognito ids: it serves apps that log in with Cognito and goes away with Cognito. An app that moves to OIDC links its new client to its existing application row, and its organizations' links and employee grants carry over.
+
 ## Verified
 
-- `test/oidc.e2e-spec.ts` (7 tests, `npm run test:e2e -- oidc`): discovery (code only, S256 only, RS256 only, no registration/introspection); the full code + PKCE flow with `iss` in the response (RFC 9207); the ID token holds only `sub` plus the protocol claims; `/oidc/me`; code replay → `invalid_grant`; PKCE required; no refresh token; restricted account → `/oidc/me` 401 at once; login of an inactive account → client gets only `access_denied`; existing session → silent SSO, then re-prompt after restriction; the interaction login needs both the session and the `_interaction` cookie.
+- `test/oidc.e2e-spec.ts` (7 tests, `npm run test:e2e -- oidc`): discovery (code only, S256 only, RS256 only, no registration/introspection); the full code + PKCE flow with `iss` in the response (RFC 9207); the ID token holds only `sub` plus the protocol claims; `/oidc/me`; code replay → `invalid_grant`; PKCE required; no refresh token; restricted account → `/oidc/me` 401 at once; login of an inactive account → client gets only `access_denied`; an existing OIDC session never signs in on its own: every request goes through the interaction page, which the NGO Hub session finishes (N6); the interaction login needs both the session and the `_interaction` cookie.
 - The real `AppModule` (`node dist/main`, local DB) serves discovery, `/oidc/auth` → 303 to the SPA interaction URL, existing Nest routes unaffected, and `POST /interaction/:uid/login` without a token → 401.
 - `nest build` output keeps the dynamic loader (no ESM `import` emitted).
 

@@ -12,7 +12,9 @@ export class User extends BaseEntity {
   @Column({ type: 'varchar', name: 'name' })
   name: string;
 
-  @Column({ type: 'varchar', name: 'email', unique: true })
+  // Unique case-insensitively among users not deleted: the index
+  // "user_email_lower_unique" (migration UserEmailUniqueLive1795620000003).
+  @Column({ type: 'varchar', name: 'email' })
   email: string;
 
   @Column({ type: 'varchar', name: 'phone', nullable: true })
