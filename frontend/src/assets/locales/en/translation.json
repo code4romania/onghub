@@ -1625,12 +1625,13 @@
     "subtitle": "No password: we email you a code and a sign-in link.",
     "email": "Email address",
     "send": "Send the code",
+    "send_wait": "Send the code ({{time}})",
     "code_title": "Check your email",
     "code_sent": "We sent a 6-digit code to {{email}}, if an account exists for this address. The code is valid for 15 minutes.",
     "code": "Code from the email",
     "verify": "Sign in",
     "resend": "Send again",
-    "resend_wait": "Send again ({{seconds}}s)",
+    "resend_wait": "Send again ({{time}})",
     "resent": "We sent a new code to {{email}}. Codes sent before no longer work. You can ask for at most 5 codes an hour.",
     "other_email": "Use another address",
     "or_link": "You can also use the button in the email, in this browser or on another device.",
@@ -1642,7 +1643,7 @@
       "AUTH_005": "The code is wrong or no longer valid. Check it: use the latest code you received, in the browser where you asked for it, or ask for a new one.",
       "AUTH_006": "Too many wrong attempts. Ask for a new code.",
       "AUTH_010": "Too many requests. Try again in a minute.",
-      "AUTH_010_wait": "Too many codes were asked for this address (at most 1 a minute and 5 an hour). You can ask for a new one in {{minutes}} min.",
+      "AUTH_010_wait": "Too many codes were asked for this address (at most 1 a minute and 5 an hour). You can ask for a new one in {{time}}.",
       "generic": "Something went wrong. Try again."
     },
     "link": {

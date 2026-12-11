@@ -150,23 +150,44 @@ describe('OwnLoginForm', () => {
     }
   });
 
-  it('too many codes for the address: says so with the wait, and "Send again" waits that long', async () => {
-    mocked.requestLogin
-      .mockResolvedValueOnce({ maskedEmail: 'a•••@ong.ro' })
-      .mockRejectedValueOnce({
-        response: { data: { code: 'AUTH_010', retryAfterSeconds: 1500 } },
+  it('too many codes for the address: a live countdown in the message and on the button, then it can send again', async () => {
+    jest.useFakeTimers();
+    const tick = (seconds: number) => {
+      for (let second = 0; second < seconds; second++) {
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+      }
+    };
+    try {
+      mocked.requestLogin
+        .mockRejectedValueOnce({
+          response: { data: { code: 'AUTH_010', retryAfterSeconds: 65 } },
+        })
+        .mockResolvedValueOnce({ maskedEmail: 'a•••@ong.ro' });
+      renderForm();
+
+      fireEvent.change(screen.getByLabelText('Adresa de e-mail'), {
+        target: { value: 'ana@ong.ro' },
       });
-    renderForm();
+      fireEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
 
-    await userEvent.type(screen.getByLabelText('Adresa de e-mail'), 'ana@ong.ro');
-    await userEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
-    await screen.findByLabelText('Codul din e-mail');
-    // Skip the normal one-minute wait: the limit comes from the second request.
-    await userEvent.click(screen.getByRole('button', { name: 'Folosește altă adresă' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Ai cerut prea multe coduri pentru această adresă (cel mult 1 pe minut și 5 pe oră). Poți cere unul nou peste 1:05.',
+      );
+      expect(screen.getByRole('button', { name: 'Trimite codul (1:05)' })).toBeDisabled();
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Ai cerut prea multe coduri pentru această adresă (cel mult 1 pe minut și 5 pe oră). Poți cere unul nou peste 25 min.',
-    );
+      tick(10);
+      expect(screen.getByRole('alert')).toHaveTextContent('Poți cere unul nou peste 55s.');
+      expect(screen.getByRole('button', { name: 'Trimite codul (55s)' })).toBeDisabled();
+
+      tick(55);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Trimite codul' }));
+      expect(await screen.findByLabelText('Codul din e-mail')).toBeInTheDocument();
+      expect(mocked.requestLogin).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
