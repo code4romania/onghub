@@ -1,7 +1,12 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
 import { DataSource } from 'typeorm';
+import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { AuthConfigService } from 'src/common/config/auth.config';
 import { OidcClientEntity } from 'src/modules/authentication/entities/oidc-client.entity';
 import { OidcClientStatus } from 'src/modules/authentication/enums/auth.enums';
@@ -10,6 +15,8 @@ import {
   sealSecret,
 } from 'src/modules/authentication/services/secret-box';
 import { SUPPORTED_SCOPES } from '../oidc.provider-factory';
+import { Application } from 'src/modules/application/entities/application.entity';
+import { ApplicationTypeEnum } from 'src/modules/application/enums/ApplicationType.enum';
 import {
   AuthEventService,
   AuthEventType,
@@ -26,6 +33,8 @@ export interface CreateOidcClientInput {
   scopes?: string[];
   firstParty?: boolean;
   applicationId?: number;
+  /** Display name when no application is linked. */
+  name?: string;
   createdById?: number;
 }
 
@@ -90,7 +99,7 @@ export class OidcClientService {
     return {
       client_id: client.clientId,
       ...(secret ? { client_secret: secret } : {}),
-      client_name: client.application?.name ?? client.clientId,
+      client_name: client.application?.name ?? client.name ?? client.clientId,
       redirect_uris: client.redirectUris.filter(keepRedirect),
       post_logout_redirect_uris:
         client.postLogoutRedirectUris.filter(keepRedirect),
@@ -99,6 +108,7 @@ export class OidcClientService {
       grant_types: ['authorization_code'],
       response_types: ['code'],
       first_party: client.firstParty,
+      application_id: client.applicationId ?? null,
     };
   }
 
@@ -129,12 +139,7 @@ export class OidcClientService {
     const scopes = input.scopes?.length
       ? input.scopes
       : ['openid', 'email', 'profile'];
-    const unsupported = scopes.filter((s) => !SUPPORTED_SCOPES.includes(s));
-    if (!scopes.includes('openid') || unsupported.length) {
-      throw new BadRequestException(
-        `Invalid scopes: ${unsupported.join(', ') || 'openid is required'}`,
-      );
-    }
+    this.assertScopes(scopes);
     for (const uri of [
       ...input.redirectUris,
       ...(input.postLogoutRedirectUris ?? []),
@@ -142,11 +147,49 @@ export class OidcClientService {
       this.assertRedirectUri(uri);
     }
     if (!input.redirectUris.length) {
-      throw new BadRequestException('At least one redirect URI is required');
+      throw new BadRequestException({
+        message: 'At least one redirect URI is required',
+        errorCode: 'OIDC_CLIENT_REDIRECT_REQUIRED',
+      });
+    }
+
+    // Both are unique in the table: say which, instead of the database's error.
+    if (
+      await this.repository().exist({ where: { clientId: input.clientId } })
+    ) {
+      throw new ConflictException({
+        message: 'This client ID is already in use',
+        errorCode: 'OIDC_CLIENT_ID_TAKEN',
+      });
+    }
+    if (
+      input.applicationId &&
+      (await this.repository().exist({
+        where: { applicationId: input.applicationId },
+      }))
+    ) {
+      throw new ConflictException({
+        message: 'This application already has a client',
+        errorCode: 'OIDC_CLIENT_EXISTS',
+      });
+    }
+    // An independent application has no NGO Hub login: organizations never add
+    // it, so the access rules would refuse everyone.
+    if (input.applicationId) {
+      const application = await this.dataSource
+        .getRepository(Application)
+        .findOne({ where: { id: input.applicationId } });
+      if (application?.type === ApplicationTypeEnum.INDEPENDENT) {
+        throw new BadRequestException({
+          message:
+            'An independent application has no NGO Hub login: make it simple or standalone first',
+          errorCode: 'OIDC_CLIENT_INDEPENDENT_APP',
+        });
+      }
     }
 
     const clientSecret = this.newSecret();
-    await this.repository().insert({
+    await this.insertClient({
       clientId: input.clientId,
       applicationId: input.applicationId ?? null,
       clientSecretEnc: sealSecret(
@@ -159,6 +202,7 @@ export class OidcClientService {
       allowedScopes: scopes,
       tokenEndpointAuthMethod: 'client_secret_basic',
       firstParty: !!input.firstParty,
+      name: input.name?.trim() || null,
       createdById: input.createdById ?? null,
     });
     await this.events.record({
@@ -167,6 +211,65 @@ export class OidcClientService {
       userId: input.createdById,
     });
     return { clientId: input.clientId, clientSecret };
+  }
+
+  /** A concurrent create that passed the checks above gets the same answer. */
+  private async insertClient(
+    values: QueryDeepPartialEntity<OidcClientEntity>,
+  ): Promise<void> {
+    try {
+      await this.repository().insert(values);
+    } catch (error) {
+      if (error?.driverError?.code === '23505' || error?.code === '23505') {
+        throw new ConflictException({
+          message:
+            'This client ID is already in use, or the application has a client',
+          errorCode: 'OIDC_CLIENT_ID_TAKEN',
+        });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The scopes a client may ask for. Allow a new one here BEFORE the app asks
+   * for it: a scope NGO Hub knows but the client is not allowed is refused
+   * (invalid_scope), which fails the login.
+   */
+  async setScopes(clientId: string, scopes: string[]): Promise<void> {
+    this.assertScopes(scopes);
+    const result = await this.repository().update(
+      { clientId },
+      { allowedScopes: scopes },
+    );
+    if (!result.affected)
+      throw new BadRequestException({
+        message: 'Unknown client',
+        errorCode: 'OIDC_CLIENT_NOT_FOUND',
+      });
+  }
+
+  private assertScopes(scopes: string[]): void {
+    const unsupported = scopes.filter((s) => !SUPPORTED_SCOPES.includes(s));
+    if (!scopes.includes('openid') || unsupported.length) {
+      throw new BadRequestException({
+        message: `Invalid scopes: ${unsupported.join(', ') || 'openid is required'}`,
+        errorCode: 'OIDC_CLIENT_INVALID_SCOPES',
+      });
+    }
+  }
+
+  /** The display name of a client with no application (an empty name clears it). */
+  async rename(clientId: string, name: string): Promise<void> {
+    const result = await this.repository().update(
+      { clientId },
+      { name: name.trim() || null },
+    );
+    if (!result.affected)
+      throw new BadRequestException({
+        message: 'Unknown client',
+        errorCode: 'OIDC_CLIENT_NOT_FOUND',
+      });
   }
 
   /** A coordinated change: the client app must get the new secret at the same time. */
@@ -183,7 +286,11 @@ export class OidcClientService {
         updatedById: updatedById ?? null,
       },
     );
-    if (!result.affected) throw new BadRequestException('Unknown client');
+    if (!result.affected)
+      throw new BadRequestException({
+        message: 'Unknown client',
+        errorCode: 'OIDC_CLIENT_NOT_FOUND',
+      });
     await this.events.record({
       type: AuthEventType.OIDC_CLIENT_SECRET_ROTATED,
       clientId,
@@ -197,13 +304,17 @@ export class OidcClientService {
     try {
       url = new URL(uri);
     } catch {
-      throw new BadRequestException(`Invalid redirect URI: ${uri}`);
+      throw new BadRequestException({
+        message: `Invalid redirect URI: ${uri}`,
+        errorCode: 'OIDC_CLIENT_INVALID_REDIRECT',
+      });
     }
     const ok = url.protocol === 'https:' || LOCALHOST.test(uri);
     if (!ok || url.hash || url.username || url.password) {
-      throw new BadRequestException(
-        `Redirect URIs must be exact https URLs (or http://localhost): ${uri}`,
-      );
+      throw new BadRequestException({
+        message: `Redirect URIs must be exact https URLs (or http://localhost): ${uri}`,
+        errorCode: 'OIDC_CLIENT_INVALID_REDIRECT',
+      });
     }
   }
 

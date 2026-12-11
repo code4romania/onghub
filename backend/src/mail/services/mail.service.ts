@@ -26,7 +26,9 @@ export class MailService {
       if (!to.length) {
         this.logger.warn({
           message: 'email dropped by MAIL_ALLOWLIST',
-          subject: email.subject,
+          // Which email it was, without the login code a subject can carry.
+          subject: (email.subject ?? '').replace(/\d/g, '•'),
+          template: email.template,
         });
         return null;
       }

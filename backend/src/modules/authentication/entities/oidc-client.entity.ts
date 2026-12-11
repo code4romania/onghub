@@ -25,6 +25,10 @@ export class OidcClientEntity extends AuthTimestamps {
   @Column({ type: 'text', name: 'client_id', unique: true })
   clientId: string;
 
+  /** Shown to users when no application is linked ("în VIC prin NGO Hub"). */
+  @Column({ type: 'text', name: 'name', nullable: true })
+  name: string | null;
+
   /** Sealed (secret-box), never hashed: the library compares it in clear. */
   @Column({
     type: 'text',

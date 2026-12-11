@@ -30,13 +30,17 @@ export interface TokenInfo {
 
 const LOGIN_LINK_TYPES = [AuthTokenType.LOGIN, AuthTokenType.INVITE];
 
-/** Runs fn, ignoring only a rate-limit refusal: the caller answers the same either way. */
-async function swallowRateLimit(fn: () => Promise<void>): Promise<void> {
+/**
+ * Runs fn, ignoring only a rate-limit refusal: the caller answers the same
+ * either way. Says whether the limit refused it.
+ */
+async function swallowRateLimit(fn: () => Promise<void>): Promise<boolean> {
   try {
     await fn();
+    return false;
   } catch (error) {
     if (error instanceof AuthException && error.code === AuthErrorCode.AUTH_010)
-      return;
+      return true;
     throw error;
   }
 }
@@ -75,7 +79,16 @@ export class OwnLoginService {
 
     // Before the lookup, so known and unknown addresses are limited alike: the refusal (AUTH_010,
     // with retryAfterSeconds) is shown to the person and tells nothing about who has an account.
-    await this.rateLimit.assertCanIssueLogin(email);
+    try {
+      await this.rateLimit.assertCanIssueLogin(email);
+    } catch (error) {
+      if (
+        error instanceof AuthException &&
+        error.code === AuthErrorCode.AUTH_010
+      )
+        await this.journalLimited(email, ip);
+      throw error;
+    }
     await swallowRateLimit(async () => {
       const state = await this.findOrCreateState(email);
       // userId stays null for unknown addresses; the email is never stored.
@@ -102,6 +115,28 @@ export class OwnLoginService {
     });
 
     return { maskedEmail };
+  }
+
+  /**
+   * A login request refused by the rate limit: the page answers as usual (no
+   * one learns whether the address exists), the journal says why no email
+   * left. Read only: no login is created for it. Unknown address: userId null.
+   */
+  private async journalLimited(email: string, ip?: string): Promise<void> {
+    const user = await this.dataSource
+      .getRepository(User)
+      .createQueryBuilder('user')
+      .select(['user.id'])
+      .where('lower(user.email) = :email', {
+        email: (email ?? '').trim().toLowerCase(),
+      })
+      .getOne();
+    await this.events.record({
+      type: AuthEventType.LOGIN_REQUESTED,
+      userId: user?.id ?? null,
+      reason: 'rate_limited',
+      ip,
+    });
   }
 
   /** The /login/link page: a login link or an invite. Consumes it and starts a session. */
@@ -217,7 +252,7 @@ export class OwnLoginService {
         sentById: old.sentById,
       });
       if (type === AuthTokenType.INVITE) {
-        await this.mailer.sendInvite(state.email, issued.link, issued.code);
+        await this.mailer.sendInvite(state.email, issued.link);
       } else {
         await this.mailer.sendLogin({
           to: state.email,

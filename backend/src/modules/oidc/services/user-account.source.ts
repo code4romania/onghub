@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { UserService } from 'src/modules/user/services/user.service';
 import { AuthIdentityFacade } from 'src/modules/authentication/services/auth-identity.facade';
-import { UserStatus } from 'src/modules/user/enums/user-status.enum';
-import { OrganizationStatus } from 'src/modules/organization/enums/organization-status.enum';
+import {
+  AppAccessDenial,
+  UserApplicationService,
+} from 'src/modules/user/services/user-application.service';
+import { User } from 'src/modules/user/entities/user.entity';
 import {
   OidcAccount,
   OidcAccountSource,
@@ -17,28 +20,44 @@ export class UserAccountSource implements OidcAccountSource {
     private readonly userService: UserService,
     private readonly identities: AuthIdentityFacade,
     private readonly files: S3FileManagerService,
+    private readonly userApplications: UserApplicationService,
   ) {}
 
-  async findActive(accountId: string): Promise<OidcAccount | undefined> {
+  /** The user and why NGO Hub refuses them for this app (`null`: allowed). */
+  private async check(
+    accountId: string,
+    applicationId?: number | null,
+  ): Promise<{ user: User | null; denial: AppAccessDenial | null }> {
     // `sub` is user.id as a decimal string. Reject anything else up front:
     // TypeORM 0.3.20 drops undefined/null keys from `where`, which would match any row.
     if (!/^[1-9]\d*$/.test(accountId)) {
-      return undefined;
+      return { user: null, denial: AppAccessDenial.ACCOUNT_INACTIVE };
     }
 
     const user = await this.userService.findOne({
       where: { id: Number(accountId) },
       relations: ['organization'],
     });
+    const denial = await this.userApplications.accessDenial(
+      user,
+      applicationId,
+    );
+    return { user, denial };
+  }
 
-    if (
-      !user ||
-      user.status !== UserStatus.ACTIVE ||
-      !user.organization ||
-      user.organization.status !== OrganizationStatus.ACTIVE
-    ) {
-      return undefined;
-    }
+  async denialReason(
+    accountId: string,
+    applicationId?: number | null,
+  ): Promise<string | null> {
+    return (await this.check(accountId, applicationId)).denial;
+  }
+
+  async findActive(
+    accountId: string,
+    applicationId?: number | null,
+  ): Promise<OidcAccount | undefined> {
+    const { user, denial } = await this.check(accountId, applicationId);
+    if (denial || !user) return undefined;
 
     // true only after a successful login with link or code (never inherited from Cognito).
     const identity = await this.identities.findIdentity({ userId: user.id });
@@ -47,6 +66,7 @@ export class UserAccountSource implements OidcAccountSource {
       id: user.id,
       email: user.email,
       name: user.name,
+      phone: user.phone || null,
       emailVerified: !!identity?.emailVerifiedAt,
     };
   }

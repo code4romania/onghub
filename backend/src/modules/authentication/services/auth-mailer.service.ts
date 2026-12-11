@@ -46,31 +46,28 @@ export class AuthMailerService {
     });
   }
 
-  public async sendInvite(
-    to: string,
-    link: string,
-    code: string,
-  ): Promise<void> {
+  /**
+   * Invitations and the transition email carry only the link: a code works
+   * only from the browser that asked for it on the login page (plan 5.2), so a
+   * code here could never be used.
+   */
+  public async sendInvite(to: string, link: string): Promise<void> {
     await this.send({
       to,
-      subject: 'Ai fost invitat în NGO Hub',
+      subject: 'Invitație în NGO Hub',
       context: {
         title: 'Bine ai venit în NGO Hub',
         subtitle:
-          'Ai fost adăugat în contul organizației tale din NGO Hub. Autentificarea se face fără parolă: ' +
-          'folosește butonul de mai jos sau codul. Linkul este valabil 30 de zile.',
-        code,
+          'Ai primit acces la contul organizației tale din NGO Hub. Autentificarea se face fără parolă: ' +
+          'folosește butonul de mai jos (valabil 30 de zile). Mai târziu, la fiecare autentificare, ' +
+          'primești pe e-mail un link și un cod.',
         cta: { link: this.loginLinkUrl(link), label: 'Intră în NGO Hub' },
       },
     });
   }
 
   /** After the migration: NGO Hub no longer uses passwords. */
-  public async sendTransition(
-    to: string,
-    link: string,
-    code: string,
-  ): Promise<void> {
+  public async sendTransition(to: string, link: string): Promise<void> {
     await this.send({
       to,
       subject: 'NGO Hub: autentificare nouă, fără parolă',
@@ -79,7 +76,6 @@ export class AuthMailerService {
         subtitle:
           'Nu mai folosești o parolă pentru NGO Hub. De acum, la fiecare autentificare primești pe e-mail ' +
           'un link și un cod. Folosește butonul de mai jos pentru prima autentificare (valabil 30 de zile).',
-        code,
         cta: { link: this.loginLinkUrl(link), label: 'Intră în NGO Hub' },
       },
     });
@@ -95,7 +91,7 @@ export class AuthMailerService {
     context: {
       title: string;
       subtitle: string;
-      code: string;
+      code?: string;
       cta: { link: string; label: string };
     };
   }): Promise<void> {
@@ -105,8 +101,7 @@ export class AuthMailerService {
       '',
       subtitle,
       '',
-      `Cod: ${code}`,
-      '',
+      ...(code ? [`Cod: ${code}`, ''] : []),
       `${cta.label}: ${cta.link}`,
       '',
       'Cu drag,',

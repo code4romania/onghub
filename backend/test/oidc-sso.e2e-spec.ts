@@ -88,6 +88,44 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
       .set('X-Forwarded-For', ip());
   };
 
+  /** This browser's NGO Hub access token, as the SPA gets it (refresh cookie). */
+  const bearerOf = async (agent: Agent) =>
+    (
+      await agent
+        .post('/auth/web/refresh')
+        .set('X-Forwarded-For', ip())
+        .expect(200)
+    ).body.accessToken as string;
+
+  /**
+   * N6: every authorization request goes through the interaction page, which
+   * the SPA finishes on its own with the browser's NGO Hub session. Follows
+   * those steps (login, then consent if asked) back to the client.
+   */
+  const finishAs = async (
+    agent: Agent,
+    res: request.Response,
+    token: string,
+  ) => {
+    let current = res;
+    for (
+      let step = 0;
+      step < 3 && /\/interaction\//.test(current.headers.location ?? '');
+      step++
+    ) {
+      const uid = new URL(current.headers.location).pathname.split('/').pop();
+      const done = await agent
+        .post(`/interaction/${uid}/login`)
+        .set('X-Forwarded-For', ip())
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      current = await agent
+        .get(pathOf(done.body.redirectTo))
+        .set('X-Forwarded-For', ip());
+    }
+    return current;
+  };
+
   const exchange = (
     agent: Agent,
     code: string,
@@ -147,6 +185,20 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
     await ask({ interaction: uid }).expect(200);
     expect(testApp.mailbox.last('ana@ong.ro').context.title).toBe(
       'Autentificare în vic prin NGO Hub',
+    );
+
+    // Named from the command line (--rename "VIC"): the email says VIC.
+    await testApp.app.get(OidcClientService).rename('vic', 'VIC');
+    await testApp.flushRedis(); // the per-email limit (1/min)
+    const again = await authorize('ana@ong.ro');
+    const uid2 = new URL(again.auth.headers.location).pathname.split('/').pop();
+    await again.agent
+      .post('/auth/web/login/request')
+      .set('X-Forwarded-For', ip())
+      .send({ email: 'ana@ong.ro', interaction: uid2 })
+      .expect(200);
+    expect(testApp.mailbox.last('ana@ong.ro').context.title).toBe(
+      'Autentificare în VIC prin NGO Hub',
     );
 
     // An interaction that does not exist names nothing; a malformed one is refused.
@@ -427,9 +479,38 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
       email: 'org@ong.ro',
       email_verified: true,
     });
+    // `phone`: the user's own phone, only for a client allowed the scope. A
+    // client asking for it without that is refused (invalid_scope): allow it
+    // on the client before the app asks (VIC: NGOHUB_REQUEST_PHONE).
+    const refused = await authorize(
+      'org@ong.ro',
+      'vic',
+      REDIRECT,
+      'openid phone',
+    );
+    expect(
+      new URL(refused.auth.headers.location).searchParams.get('error'),
+    ).toBe('invalid_scope');
+    await expect(
+      testApp.app.get(OidcClientService).setScopes('vic', ['email', 'phone']),
+    ).rejects.toThrow(/openid is required/);
+    await testApp.app
+      .get(OidcClientService)
+      .setScopes('vic', [
+        'openid',
+        'email',
+        'profile',
+        'phone',
+        'organization',
+      ]);
+    const phone = await userinfo('openid phone');
+    expect(await phone()).toEqual({
+      sub: String(userId),
+      phone_number: '+40700000000',
+    });
   });
 
-  it('silent SSO for the same browser until NGO Hub logout closes the OIDC session (O13)', async () => {
+  it('SSO for the same browser: the interaction is finished by the NGO Hub session, no new login; logout closes the OIDC session (O13, N6)', async () => {
     await seedUser('sso@ong.ro');
     const { agent, auth } = await authorize('sso@ong.ro');
     const uid = new URL(auth.headers.location).pathname.split('/').pop();
@@ -450,9 +531,17 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
           ),
           code_challenge_method: 'S256',
         });
+    const mails = testApp.mailbox.sent.length;
+    const sso = await again();
+    // Never straight back on the OIDC session alone (N6): the interaction page decides.
+    expect(sso.headers.location).toMatch(
+      /^https:\/\/app\.ngohub\.test\/interaction\//,
+    );
+    const resumed = await finishAs(agent, sso, await bearerOf(agent));
     expect(
-      new URL((await again()).headers.location).searchParams.get('code'),
+      new URL(resumed.headers.location).searchParams.get('code'),
     ).toBeTruthy();
+    expect(testApp.mailbox.sent.length).toBe(mails);
 
     // JSON only (a cross-site form cannot end the session).
     await agent
@@ -472,7 +561,7 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
     );
   });
 
-  it('silent SSO survives a revoked grant and asks for no consent when more scopes are requested', async () => {
+  it('SSO survives a revoked grant and asks for no consent when more scopes are requested', async () => {
     await seedUser('grant@ong.ro');
     const { agent, verifier, auth } = await authorize(
       'grant@ong.ro',
@@ -501,7 +590,8 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
           nonce: 'n3',
           code_challenge: b64url(createHash('sha256').update(v).digest()),
           code_challenge_method: 'S256',
-        });
+        })
+        .then(async (first) => finishAs(agent, first, await bearerOf(agent)));
       // A first-party client never lands on a consent step NGO Hub cannot show.
       expect(res.headers.location).toMatch(
         /^https:\/\/vic\.test\/login\/ngohub\/callback\?/,
@@ -522,7 +612,7 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
     expect(me.body.email).toBe('grant@ong.ro');
   });
 
-  it('prompt=consent from a first-party client is finished by the logged-in user, only that user', async () => {
+  it('prompt=consent from a first-party client: login, then consent, both finished by the NGO Hub user; consent only by the session owner', async () => {
     await seedUser('consent@ong.ro');
     await seedUser('other@ong.ro');
     const first = await authorize('consent@ong.ro');
@@ -547,7 +637,21 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
         ),
         code_challenge_method: 'S256',
       });
-    const uid = new URL(auth.headers.location).pathname.split('/').pop();
+    // N6: the login step comes first, finished by this browser's NGO Hub session.
+    const loginUid = new URL(auth.headers.location).pathname.split('/').pop();
+    expect(
+      (await agent.get(`/interaction/${loginUid}`).expect(200)).body.prompt,
+    ).toBe('login');
+    const own = await bearerOf(agent);
+    const loggedIn = await agent
+      .post(`/interaction/${loginUid}/login`)
+      .set('X-Forwarded-For', ip())
+      .set('Authorization', `Bearer ${own}`)
+      .expect(200);
+    const toConsent = await agent
+      .get(pathOf(loggedIn.body.redirectTo))
+      .set('X-Forwarded-For', ip());
+    const uid = new URL(toConsent.headers.location).pathname.split('/').pop();
     const details = await agent.get(`/interaction/${uid}`).expect(200);
     expect(details.body.prompt).toBe('consent');
 
@@ -574,14 +678,10 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
       .expect(403);
 
     // The session's own user, from this browser's NGO Hub session.
-    const refreshed = await agent
-      .post('/auth/web/refresh')
-      .set('X-Forwarded-For', ip())
-      .expect(200);
     const done = await agent
       .post(`/interaction/${uid}/login`)
       .set('X-Forwarded-For', ip())
-      .set('Authorization', `Bearer ${refreshed.body.accessToken}`)
+      .set('Authorization', `Bearer ${own}`)
       .expect(200);
     const resumed = await agent
       .get(pathOf(done.body.redirectTo))
@@ -671,7 +771,7 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
       (
         await ds.query(
           `INSERT INTO application (name, type, short_description, description, website)
-           VALUES ('VIC', 'independent', 'scurt', 'lung', 'https://vic.test') RETURNING id`,
+           VALUES ('VIC', 'simple', 'scurt', 'lung', 'https://vic.test') RETURNING id`,
         )
       )[0].id;
     const api = (token: string) => {
@@ -734,8 +834,14 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
         .expect(201);
       expect(rotated.body.clientSecret).not.toBe(created.body.clientSecret);
 
-      // The new secret is the one the token endpoint accepts.
-      await seedUser('ana@ong.ro');
+      // The new secret is the one the token endpoint accepts. The client
+      // belongs to the application, so Ana's organization must have added it.
+      const anaId = await seedUser('ana@ong.ro');
+      await ds.query(
+        `INSERT INTO ong_application (organization_id, application_id, status)
+         SELECT organization_id, $2, 'active' FROM "user" WHERE id = $1`,
+        [anaId, id],
+      );
       const flow = await authorize('ana@ong.ro', 'vic-app');
       const uid = new URL(flow.auth.headers.location).pathname.split('/').pop();
       const back = await loginAndConsent(flow.agent, uid, 'ana@ong.ro');

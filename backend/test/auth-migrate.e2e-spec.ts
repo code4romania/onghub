@@ -51,7 +51,7 @@ describe('auth:migrate (O9)', () => {
     testApp.mailbox.clear();
     await migration.drop();
     await testApp.flushRedis();
-    await truncate(ds, ['auth_identity', 'user', 'organization']);
+    await truncate(ds, ['auth_identity', 'auth_event', 'user', 'organization']);
     await seed();
   });
 
@@ -62,8 +62,9 @@ describe('auth:migrate (O9)', () => {
       users: 3,
       created: 3,
       existing: 0,
-      queued: 0,
+      queued: 3, // what the real run will queue, so the two can be compared
       restricted: 0,
+      alreadySent: 0,
     });
     const [{ count }] = await ds.query(
       `SELECT count(*)::int AS count FROM auth_identity`,
@@ -81,6 +82,7 @@ describe('auth:migrate (O9)', () => {
       existing: 0,
       queued: 3,
       restricted: 0,
+      alreadySent: 0,
     });
 
     const rows = await ds.query(
@@ -112,6 +114,13 @@ describe('auth:migrate (O9)', () => {
     expect(testApp.mailbox.sent).toHaveLength(0); // held
     expect(await queue.isPaused()).toBe(true);
 
+    // A dry run now counts nothing new to queue: every email is already held
+    expect(await migration.migrate({ dryRun: true })).toMatchObject({
+      created: 0,
+      existing: 3,
+      queued: 0,
+    });
+
     const second = await migration.migrate({ dryRun: false });
     expect(second).toEqual({
       dryRun: false,
@@ -120,6 +129,7 @@ describe('auth:migrate (O9)', () => {
       existing: 3,
       queued: 0,
       restricted: 0,
+      alreadySent: 0,
     });
     expect(await migration.pending()).toBe(3);
   });
@@ -131,6 +141,8 @@ describe('auth:migrate (O9)', () => {
 
     const email = testApp.mailbox.last('pending@ong.ro');
     expect(email.subject).toMatch(/fără parolă/);
+    expect(email.context.code).toBeUndefined(); // link only, see AuthMailerService
+    expect(email.text).not.toMatch(/Cod:/);
     const token = new URL(email.context.cta.link).searchParams.get('token');
     await request(testApp.app.getHttpServer())
       .post('/auth/login-link')
@@ -161,8 +173,9 @@ describe('auth:migrate (O9)', () => {
       users: 5,
       created: 5,
       existing: 0,
-      queued: 0,
+      queued: 3,
       restricted: 2,
+      alreadySent: 0,
     });
     expect(await migration.migrate({ dryRun: false })).toEqual({
       dryRun: false,
@@ -171,6 +184,7 @@ describe('auth:migrate (O9)', () => {
       existing: 0,
       queued: 3,
       restricted: 2,
+      alreadySent: 0,
     });
     const [{ count }] = await ds.query(
       `SELECT count(*)::int AS count FROM auth_identity`,
@@ -195,5 +209,53 @@ describe('auth:migrate (O9)', () => {
     await migration.release();
     await new Promise((r) => setTimeout(r, 300));
     expect(testApp.mailbox.sent).toHaveLength(0);
+  });
+
+  it('a rerun after the release queues nothing again; someone who logged in or was invited meanwhile is not emailed', async () => {
+    await migration.migrate({ dryRun: false });
+    await migration.release();
+    await waitFor(() => testApp.mailbox.sent.length === 3);
+
+    const rerun = await migration.migrate({ dryRun: false });
+    expect(rerun).toMatchObject({ queued: 0, alreadySent: 3, existing: 3 });
+    expect(await migration.migrate({ dryRun: true })).toMatchObject({
+      queued: 0,
+      alreadySent: 3,
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(testApp.mailbox.sent).toHaveLength(3);
+
+    // A user added later who logged in before their transition email left
+    await ds.query(
+      `INSERT INTO "user" (name, email, phone, role, status, organization_id, cognito_id)
+       SELECT 'Nou', 'nou@ong.ro', '+40700000015', 'employee', 'active', organization_id, 'cog-nou'
+         FROM "user" WHERE email = 'activ@ong.ro'`,
+    );
+    await migration.drop();
+    expect(await migration.migrate({ dryRun: false })).toMatchObject({
+      queued: 1,
+      alreadySent: 3,
+    });
+    await ds.query(
+      `UPDATE auth_identity SET last_login_at = now()
+        WHERE user_id = (SELECT id FROM "user" WHERE email = 'nou@ong.ro')`,
+    );
+    await migration.release();
+    await new Promise((r) => setTimeout(r, 500));
+    expect(testApp.mailbox.sent).toHaveLength(3);
+
+    // Invited from the Users page after the cutover: the invite is enough
+    await ds.query(
+      `INSERT INTO auth_event (type, user_id, reason)
+       SELECT 'invite.sent', id, 'invite-email' FROM "user" WHERE email = 'nou@ong.ro'`,
+    );
+    await ds.query(
+      `UPDATE auth_identity SET last_login_at = NULL
+        WHERE user_id = (SELECT id FROM "user" WHERE email = 'nou@ong.ro')`,
+    );
+    expect(await migration.migrate({ dryRun: true })).toMatchObject({
+      queued: 0,
+      alreadySent: 4,
+    });
   });
 });

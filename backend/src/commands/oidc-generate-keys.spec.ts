@@ -69,7 +69,7 @@ describe('oidc:generate-keys', () => {
     ).keys;
     expect(rotated.map((k) => k.kid)).toEqual([
       'ngohub-oidc-staging-2026-11-b',
-      'ngohub-oidc-staging-2027-02-03',
+      'ngohub-oidc-staging-2027-02-03T000000',
       'ngohub-oidc-staging-2026-11-a',
     ]);
     expect(rotated[0].n).toBe(before[1].n);
@@ -83,7 +83,7 @@ describe('oidc:generate-keys', () => {
     ).keys;
     expect(trimmed.map((k) => k.kid)).toEqual([
       'ngohub-oidc-staging-2026-11-b',
-      'ngohub-oidc-staging-2027-02-03',
+      'ngohub-oidc-staging-2027-02-03T000000',
     ]);
   });
 
@@ -94,5 +94,23 @@ describe('oidc:generate-keys', () => {
     expect(() => rotateOidcJwks(one, 'staging')).toThrow(/standby/);
     const three = rotateOidcJwks(keys.ngohub_oidc_jwks, 'staging');
     expect(() => rotateOidcJwks(three, 'staging')).toThrow(/trim/);
+  });
+
+  it('a second rotation the same day (after a trim) gets a new kid', () => {
+    const first = trimOidcJwks(
+      rotateOidcJwks(
+        keys.ngohub_oidc_jwks,
+        'staging',
+        new Date('2027-02-03T09:00:00Z'),
+      ),
+    );
+    const second = JSON.parse(
+      rotateOidcJwks(first, 'staging', new Date('2027-02-03T15:30:00Z')),
+    ).keys;
+    expect(second.map((k) => k.kid)).toEqual([
+      'ngohub-oidc-staging-2027-02-03T090000',
+      'ngohub-oidc-staging-2027-02-03T153000',
+      'ngohub-oidc-staging-2026-11-b',
+    ]);
   });
 });

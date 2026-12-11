@@ -63,12 +63,17 @@ describe('auth persistence (O4)', () => {
     const migrations = await openMigrationDataSource();
     const runner = migrations.createQueryRunner();
     try {
-      // Undo UserEmailLowerUnique and OwnAuthTables, then redo them.
+      // Undo UserEmailUniqueLive, OidcClientName, UserEmailLowerUnique and
+      // OwnAuthTables, then redo them.
+      await migrations.undoLastMigration();
+      await migrations.undoLastMigration();
+      expect(await runner.hasColumn('oidc_client', 'name')).toBe(false);
       await migrations.undoLastMigration();
       await migrations.undoLastMigration();
       expect(await runner.hasTable('auth_identity')).toBe(false);
       await migrations.runMigrations();
       expect(await runner.hasTable('auth_identity')).toBe(true);
+      expect(await runner.hasColumn('oidc_client', 'name')).toBe(true);
     } finally {
       await runner.release();
       await migrations.destroy();
@@ -78,6 +83,8 @@ describe('auth persistence (O4)', () => {
   it('the email-lower-unique migration refuses to run over case duplicates', async () => {
     const migrations = await openMigrationDataSource();
     try {
+      await migrations.undoLastMigration(); // UserEmailUniqueLive
+      await migrations.undoLastMigration(); // OidcClientName
       await migrations.undoLastMigration(); // drop the index
       await createUser('dup@ong.ro');
       await createUser('DUP@ong.ro');
@@ -96,6 +103,40 @@ describe('auth persistence (O4)', () => {
     await expect(createUser('ANA@ong.ro')).rejects.toBeInstanceOf(
       QueryFailedError,
     );
+  });
+
+  it('a deleted user no longer holds its email; a user not deleted does, in any case', async () => {
+    const oldId = await createUser('ana@ong.ro');
+    await ds.query(`UPDATE "user" SET deleted_on = now() WHERE id = $1`, [
+      oldId,
+    ]);
+    const newId = await createUser('Ana@ong.ro');
+    expect(newId).not.toBe(oldId);
+    await expect(createUser('ANA@ong.ro')).rejects.toBeInstanceOf(
+      QueryFailedError,
+    );
+
+    // The entity matches the index: no plain UNIQUE ("email") comes back.
+    const sql = await ds.driver.createSchemaBuilder().log();
+    expect(
+      sql.upQueries.map((q) => q.query).filter((q) => q.includes('"email"')),
+    ).toEqual([]);
+  });
+
+  it("the email migration does not undo once a deleted user's email was reused", async () => {
+    const oldId = await createUser('ana@ong.ro');
+    await ds.query(`UPDATE "user" SET deleted_on = now() WHERE id = $1`, [
+      oldId,
+    ]);
+    await createUser('ana@ong.ro');
+    const migrations = await openMigrationDataSource();
+    try {
+      await expect(migrations.undoLastMigration()).rejects.toThrow(
+        /reused by 1 deleted user/,
+      );
+    } finally {
+      await migrations.destroy();
+    }
   });
 
   it('one identity per user; finds it by id, userId and email (any case); refuses empty lookups', async () => {

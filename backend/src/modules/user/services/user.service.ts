@@ -14,6 +14,7 @@ import {
   FindManyOptions,
   FindOneOptions,
   Not,
+  Raw,
   UpdateResult,
 } from 'typeorm';
 import { USER_APPLICATIONS_FILTERS_CONFIG } from '../constants/user-filters.config';
@@ -120,6 +121,19 @@ export class UserService {
 
   public async findOne(options: FindOneOptions<User>): Promise<User> {
     return this.userRepository.get(options);
+  }
+
+  /**
+   * The user with this email, case ignored, as the unique index sees it
+   * (lower(email), deleted users excluded). Null if none.
+   */
+  public async findByEmail(email: string): Promise<User | null> {
+    const lower = (email ?? '').trim().toLowerCase();
+    return this.userRepository.get({
+      where: {
+        email: Raw((column) => `lower(${column}) = :email`, { email: lower }),
+      },
+    });
   }
 
   public async findMany(options: FindManyOptions<User>): Promise<User[]> {
@@ -415,9 +429,7 @@ export class UserService {
   ): Promise<User> {
     try {
       // 1. Check if user already exists with received data
-      if (
-        await this.userRepository.get({ where: { email: createUserDto.email } })
-      ) {
+      if (await this.findByEmail(createUserDto.email)) {
         throw new BadRequestException(USER_ERRORS.ALREADY_EXISTS_EMAIL);
       } else if (
         createUserDto.phone &&

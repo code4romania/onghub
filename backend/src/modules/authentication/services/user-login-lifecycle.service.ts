@@ -59,7 +59,7 @@ export class UserLoginLifecycle {
       sentById: options.sentById,
     });
     if (options.sendEmail !== false) {
-      await this.mailer.sendInvite(user.email, issued.link, issued.code);
+      await this.mailer.sendInvite(user.email, issued.link);
     }
     await this.events.record({
       type: AuthEventType.INVITE_SENT,

@@ -44,7 +44,10 @@ const LoginLink = () => {
       await reloadSession();
       navigate('/', { replace: true });
     } catch (err) {
-      setError(authErrorMessage(err, t));
+      // Used or expired since the page opened: offer a new link, as on arrival.
+      const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code;
+      if (code === 'AUTH_005') setState('expired');
+      else setError(authErrorMessage(err, t));
     } finally {
       setBusy(false);
     }

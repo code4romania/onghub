@@ -80,6 +80,29 @@ function scrubHeaders(headers?: Record<string, unknown>) {
   return out;
 }
 
+/**
+ * The same cleaning for the request pino-http logs (already serialized by
+ * pino-std-serializers): url, path params, query and headers.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function scrubLoggedRequest<T extends Record<string, any>>(req: T): T {
+  if (!req) return req;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const out = req as any;
+  if (out.url) out.url = scrubUrl(out.url);
+  if (out.params && typeof out.params === 'object') {
+    for (const [key, v] of Object.entries(out.params)) {
+      // Express puts the matched path without its leading slash in params[0].
+      if (typeof v === 'string') out.params[key] = scrubUrl(`/${v}`).slice(1);
+    }
+  }
+  if (out.query && typeof out.query === 'object') {
+    out.query = scrubObject(out.query);
+  }
+  out.headers = scrubHeaders(out.headers);
+  return req;
+}
+
 // Loosely typed on purpose: the same function serves Sentry events and transactions.
 export function scrubEvent<T>(original: T): T {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

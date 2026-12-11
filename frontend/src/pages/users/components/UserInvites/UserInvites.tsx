@@ -50,7 +50,11 @@ const UserInvites = () => {
   useEffect(() => {
     if (error) useErrorToast(t('invites.load_error'));
 
-    if (resendInviteMutation.error) useErrorToast(t('invites.resend_error'));
+    if (resendInviteMutation.error) {
+      // Sent too recently (the invite limit): say so, the admin can only wait.
+      const tooSoon = (resendInviteMutation.error as any)?.response?.status === 429;
+      useErrorToast(t(tooSoon ? 'invites.resend_too_soon' : 'invites.resend_error'));
+    }
 
     if (removeUserMutation.error) useErrorToast(t('invites.remove_error'));
   }, [error, resendInviteMutation.error, removeUserMutation.error]);

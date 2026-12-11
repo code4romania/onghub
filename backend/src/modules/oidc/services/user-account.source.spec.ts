@@ -26,6 +26,7 @@ describe('UserAccountSource.organizationClaim', () => {
       { findOne: jest.fn().mockResolvedValue(found) } as any,
       {} as any,
       { generatePresignedURL: presign } as any,
+      {} as any,
     );
 
   it('presigns the logo and says until when the URL works', async () => {

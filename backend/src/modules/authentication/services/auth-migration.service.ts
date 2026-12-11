@@ -21,6 +21,8 @@ export interface MigrationReport {
   queued: number;
   /** Restricted users or users of restricted NGOs: an identity, no transition email. */
   restricted: number;
+  /** Already sent an invite or transition email (journal), or logged in since: not queued again. */
+  alreadySent: number;
 }
 
 interface TransitionJob {
@@ -39,6 +41,27 @@ interface TransitionJob {
  * - restricted users and users of restricted NGOs get no email (they cannot
  *   log in); if restored, they log in by email like anyone else.
  */
+/**
+ * Users who need no transition email: an invite or a transition email was sent
+ * to them (the journal keeps it; the queue forgets a job once sent), or they
+ * have logged in since.
+ */
+async function transitionDone(
+  dataSource: DataSource,
+  userIds: number[],
+): Promise<Set<number>> {
+  if (!userIds.length) return new Set();
+  const rows: { user_id: number }[] = await dataSource.query(
+    `SELECT user_id FROM auth_event
+      WHERE type = $1 AND user_id = ANY($2)
+     UNION
+     SELECT user_id FROM auth_identity
+      WHERE last_login_at IS NOT NULL AND user_id = ANY($2)`,
+    [AuthEventType.INVITE_SENT, userIds],
+  );
+  return new Set(rows.map((r) => Number(r.user_id)));
+}
+
 const isRestricted = (user: User): boolean =>
   user.status === UserStatus.RESTRICTED ||
   user.organization?.status === OrganizationStatus.RESTRICTED;
@@ -77,7 +100,12 @@ export class AuthMigrationService {
       existing: 0,
       queued: 0,
       restricted: 0,
+      alreadySent: 0,
     };
+    const done = await transitionDone(
+      this.dataSource,
+      users.map((u) => u.id),
+    );
 
     if (!dryRun) {
       // Paused before anything is added: nothing leaves until the release.
@@ -87,9 +115,17 @@ export class AuthMigrationService {
     for (const user of users) {
       const restricted = isRestricted(user);
       if (restricted) report.restricted++;
+      const sent = !restricted && done.has(user.id);
+      if (sent) report.alreadySent++;
+      // jobId dedupes while the job waits; `done` once it was sent.
+      const jobId = `transition-${user.id}`;
       if (dryRun) {
         const existing = await this.facade.findIdentity({ userId: user.id });
         existing ? report.existing++ : report.created++;
+        // The same count the real run reports, so the two can be compared
+        if (!restricted && !sent && !(await this.queue.getJob(jobId))) {
+          report.queued++;
+        }
         continue;
       }
       const { created } = await this.facade.upsertIdentity({
@@ -97,10 +133,8 @@ export class AuthMigrationService {
         legacyCognitoUsername: user.cognitoId ?? undefined,
       });
       created ? report.created++ : report.existing++;
-      if (restricted) continue;
+      if (restricted || sent) continue;
 
-      // jobId dedupes: re-running never queues a second email for a user.
-      const jobId = `transition-${user.id}`;
       if (!(await this.queue.getJob(jobId))) {
         await this.queue.add(
           { userId: user.id },
@@ -159,6 +193,8 @@ export class AuthTransitionProcessor {
     if (isRestricted(user)) return; // restricted since the migration
     const identity = await this.facade.findIdentity({ userId: user.id });
     if (!identity) return;
+    // Queued twice, invited or logged in while the email waited: nothing to send.
+    if ((await transitionDone(this.dataSource, [user.id])).size) return;
 
     const issued = await this.tokens.issueLinkAndCode({
       identity,
@@ -166,7 +202,7 @@ export class AuthTransitionProcessor {
       sentTo: user.email,
       ttlMs: AUTH_TOKEN_TTL_MS.INVITE,
     });
-    await this.mailer.sendTransition(user.email, issued.link, issued.code);
+    await this.mailer.sendTransition(user.email, issued.link);
     await this.events.record({
       type: AuthEventType.INVITE_SENT,
       userId: user.id,

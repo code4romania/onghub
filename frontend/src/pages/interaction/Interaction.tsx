@@ -28,6 +28,7 @@ const Interaction = () => {
     'loading',
   );
   const [deniedRedirect, setDeniedRedirect] = useState('');
+  const [deniedReason, setDeniedReason] = useState('');
   const finishing = useRef(false);
 
   const client = details?.client?.name ?? '';
@@ -46,6 +47,7 @@ const Interaction = () => {
       const result = await finishInteraction(uid, token);
       if (result.denied) {
         setDeniedRedirect(result.redirectTo);
+        setDeniedReason(result.denied);
         setState('denied');
         return;
       }
@@ -108,7 +110,8 @@ const Interaction = () => {
         {state === 'denied' && (
           <>
             <p role="alert" className="text-center max-w-md">
-              {t('interaction.denied', { client })}
+              {/* One message per reason; an unknown reason gets the general one */}
+              {t([`interaction.denied_${deniedReason}`, 'interaction.denied'], { client })}
             </p>
             <button
               className="bg-yellow-600 px-6 py-3 rounded-md font-titilliumSemiBold"
