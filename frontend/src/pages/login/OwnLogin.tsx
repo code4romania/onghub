@@ -5,7 +5,7 @@ import Header from '../../components/Header/Header';
 import { useAuthContext } from '../../contexts/AuthContext';
 import { safeReturnTo } from '../../common/auth/return-to';
 import { loginWithCode, requestLogin } from '../../services/auth/OwnAuth.service';
-import { authErrorMessage, retryAfterSeconds } from './auth-error';
+import { authErrorMessage, formatWait, retryAfterSeconds } from './auth-error';
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const CODE = /^\d{6}$/;
@@ -38,6 +38,8 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
   // Shown after "Send again": a new code replaced the previous ones.
   const [resent, setResent] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  // Refused by the rate limit (AUTH_010 with a wait): the message and the buttons count down.
+  const [limited, setLimited] = useState(false);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -45,10 +47,18 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
     return () => clearTimeout(timer);
   }, [cooldown]);
 
+  // The wait is over: the limit message goes, sending is possible again.
+  useEffect(() => {
+    if (limited && cooldown <= 0) setLimited(false);
+  }, [limited, cooldown]);
+
+  const waiting = limited && cooldown > 0;
+
   const send = async (event?: React.FormEvent, again = false) => {
     event?.preventDefault();
     setError('');
     setResent(false);
+    setLimited(false);
     if (!EMAIL.test(email.trim())) return setError(t('invalid_email'));
     setBusy(true);
     try {
@@ -63,10 +73,14 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
         document.getElementById('own-login-code')?.focus();
       }
     } catch (err) {
-      setError(authErrorMessage(err, t));
-      // Limited (AUTH_010): "Send again" waits until the backend accepts a new request.
+      // Limited (AUTH_010): say how long to wait, live, and keep the buttons off until then.
       const wait = retryAfterSeconds(err);
-      if (wait) setCooldown(wait);
+      if (wait) {
+        setCooldown(wait);
+        setLimited(true);
+      } else {
+        setError(authErrorMessage(err, t));
+      }
     } finally {
       setBusy(false);
     }
@@ -107,11 +121,15 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
             autoComplete="email"
             className={input}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              // The limit counts per address: another address may be sent at once.
+              setLimited(false);
+            }}
             autoFocus
           />
-          <button type="submit" className={primary} disabled={busy}>
-            {t('send')}
+          <button type="submit" className={primary} disabled={busy || waiting}>
+            {waiting ? t('send_wait', { time: formatWait(cooldown) }) : t('send')}
           </button>
         </form>
       ) : (
@@ -142,7 +160,7 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
               onClick={() => send(undefined, true)}
               disabled={busy || cooldown > 0}
             >
-              {cooldown > 0 ? t('resend_wait', { seconds: cooldown }) : t('resend')}
+              {cooldown > 0 ? t('resend_wait', { time: formatWait(cooldown) }) : t('resend')}
             </button>
             <button
               type="button"
@@ -152,6 +170,7 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
                 setCode('');
                 setError('');
                 setResent(false);
+                setLimited(false);
               }}
             >
               {t('other_email')}
@@ -159,7 +178,12 @@ export const OwnLoginForm = ({ onLoggedIn, returnTo, interaction }: OwnLoginForm
           </div>
         </form>
       )}
-      {resent && !error && (
+      {waiting && (
+        <p role="alert" className="text-red-600 text-sm">
+          {t('errors.AUTH_010_wait', { time: formatWait(cooldown) })}
+        </p>
+      )}
+      {resent && !error && !waiting && (
         <p role="status" className="text-green-700 text-sm">
           {t('resent', { email: maskedEmail })}
         </p>
