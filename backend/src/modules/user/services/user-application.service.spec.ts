@@ -1,26 +1,20 @@
 import { Application } from 'src/modules/application/entities/application.entity';
 import { OngApplication } from 'src/modules/application/entities/ong-application.entity';
-import { UserOngApplication } from 'src/modules/application/entities/user-ong-application.entity';
 import {
   AppAccessDenial,
   UserApplicationService,
 } from './user-application.service';
 
-// The OIDC login's access rules, on NGO Hub ids (no Cognito id is read).
+// The OIDC login's access rules (decision of 14 December 2026): any active
+// user of an active organization, whatever the client's application.
 describe('UserApplicationService.accessDenial', () => {
-  const rows = (found: Map<unknown, unknown>) => ({
-    getRepository: (entity: unknown) => ({
-      findOne: jest.fn().mockResolvedValue(found.get(entity) ?? null),
-    }),
-  });
-  const service = (found = new Map<unknown, unknown>()) =>
+  const service = () =>
     new UserApplicationService(
       {} as any,
       {} as any,
       {} as any,
       {} as any,
       {} as any,
-      rows(found) as any,
     );
   const user = (over: Record<string, unknown> = {}) =>
     ({
@@ -32,45 +26,36 @@ describe('UserApplicationService.accessDenial', () => {
       cognitoId: null,
       ...over,
     }) as any;
-  const allowed = () =>
-    new Map<unknown, unknown>([
-      [Application, { id: 1, status: 'active' }],
-      [OngApplication, { id: 9, status: 'active' }],
-      [UserOngApplication, { status: 'active' }],
-    ]);
 
   it('no user (deleted), or an id that matched nothing: account_inactive', async () => {
-    expect(await service().accessDenial(null, 1)).toBe(
+    expect(await service().accessDenial(null)).toBe(
       AppAccessDenial.ACCOUNT_INACTIVE,
     );
   });
 
-  it('an organization id whose organization is gone (soft-deleted): account_inactive, not no_organization', async () => {
-    expect(await service().accessDenial(user({ organization: null }), 1)).toBe(
-      AppAccessDenial.ACCOUNT_INACTIVE,
-    );
+  it('an inactive user, or an inactive or deleted organization: account_inactive', async () => {
+    for (const over of [
+      { status: 'restricted' },
+      { organization: { id: 7, status: 'restricted' } },
+      { organization: null },
+    ]) {
+      expect(await service().accessDenial(user(over))).toBe(
+        AppAccessDenial.ACCOUNT_INACTIVE,
+      );
+    }
   });
 
-  it('a client without an application: only the account rules, nothing else is read', async () => {
-    const found = new Map();
-    const s = service(found);
-    expect(await s.accessDenial(user(), null)).toBeNull();
-    expect(await s.accessDenial(user(), undefined)).toBeNull();
-  });
-
-  it('allowed without a Cognito id', async () => {
-    expect(await service(allowed()).accessDenial(user(), 1)).toBeNull();
+  it('a super admin: no_organization', async () => {
     expect(
-      await service(allowed()).accessDenial(user({ role: 'employee' }), 1),
-    ).toBeNull();
+      await service().accessDenial(
+        user({ role: 'super-admin', organizationId: null, organization: null }),
+      ),
+    ).toBe(AppAccessDenial.NO_ORGANIZATION);
   });
 
-  it('a role other than admin needs the grant: an unknown future role is refused, not let in', async () => {
-    const noGrant = allowed();
-    noGrant.delete(UserOngApplication);
-    expect(
-      await service(noGrant).accessDenial(user({ role: 'volunteer' }), 1),
-    ).toBe(AppAccessDenial.APPLICATION_NOT_GRANTED);
+  it('an admin or an employee of an active organization: allowed, without any application', async () => {
+    expect(await service().accessDenial(user())).toBeNull();
+    expect(await service().accessDenial(user({ role: 'employee' }))).toBeNull();
   });
 });
 
@@ -96,7 +81,6 @@ describe('UserApplicationService.hasAccess', () => {
       {
         findOne: jest.fn().mockRejectedValue(new NotFoundException('x')),
       } as any,
-      {} as any,
       {} as any,
     );
     await expect(service.hasAccess('app', 'user')).rejects.toMatchObject({

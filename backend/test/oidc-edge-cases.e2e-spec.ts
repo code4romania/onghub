@@ -690,16 +690,15 @@ describe('OIDC edge cases (N1–N11)', () => {
     expect(count).toBe(1);
   });
 
-  // ------------------------------------------------- O16: app access rules
-  // A client linked to an NGO Hub application gets that app's access rules
-  // (the old hasAccess, on NGO Hub ids): active app, added by the organization,
-  // given to employees. A client not linked (VIC today) keeps the account rules.
-  describe('O16: access to a linked application', () => {
-    const linkApp = async (status = 'active') => {
+  // ------------------------------------------------- O16: who may log in to an app
+  // Decision of 14 December 2026: any active user of an active organization,
+  // whatever application the client is linked to. The old hasAccess rules
+  // (app added by the organization, given to the employee) no longer apply.
+  describe('O16: login to a client app = account rules only', () => {
+    const linkApp = async () => {
       const [{ id }] = await ds.query(
         `INSERT INTO application (name, type, short_description, description, website, status)
-         VALUES ('Aplicatia', 'simple', 'scurt', 'lung', 'https://app.test', $1) RETURNING id`,
-        [status],
+         VALUES ('Aplicatia', 'simple', 'scurt', 'lung', 'https://app.test', 'active') RETURNING id`,
       );
       await ds.query(
         `UPDATE oidc_client SET application_id = $1 WHERE client_id = 'vic'`,
@@ -707,20 +706,6 @@ describe('OIDC edge cases (N1–N11)', () => {
       );
       return id as number;
     };
-    const addApp = async (orgId: number, appId: number, status = 'active') =>
-      (
-        await ds.query(
-          `INSERT INTO ong_application (organization_id, application_id, status)
-           VALUES ($1, $2, $3) RETURNING id`,
-          [orgId, appId, status],
-        )
-      )[0].id as number;
-    const give = (userId: number, ongAppId: number, status = 'active') =>
-      ds.query(
-        `INSERT INTO user_ong_application (user_id, ong_application_id, status)
-         VALUES ($1, $2, $3)`,
-        [userId, ongAppId, status],
-      );
 
     /** Login by link and finish the interaction: the reason, or 'ok' and the redirect. */
     const attempt = async (email: string, agent = request.agent(server())) => {
@@ -738,19 +723,29 @@ describe('OIDC edge cases (N1–N11)', () => {
       };
     };
 
-    it('a client not linked to an application keeps the account rules only (VIC today)', async () => {
-      await seedUser('ana@ong.ro');
+    it('a client not linked to an application (VIC): an admin and an employee get in', async () => {
+      const { orgId } = await seedUser('ana@ong.ro');
+      await seedUser('emp@ong.ro', { role: 'employee', orgId });
       expect((await attempt('ana@ong.ro')).result).toBe('ok');
+      expect((await attempt('emp@ong.ro')).result).toBe('ok');
     });
 
-    it('an app the organization never added: refused with the reason, journaled; the client only gets access_denied', async () => {
-      const appId = await linkApp();
-      const { userId } = await seedUser('ana@ong.ro');
-      const { orgId: other } = await seedUser('alt@ong.ro');
-      await addApp(other, appId); // another organization added it: no matter
+    it('a client linked to an application the organization never added, an employee never given it: both get in', async () => {
+      await linkApp();
+      const { orgId } = await seedUser('ana@ong.ro');
+      await seedUser('emp@ong.ro', { role: 'employee', orgId });
+      expect((await attempt('ana@ong.ro')).result).toBe('ok');
+      expect((await attempt('emp@ong.ro')).result).toBe('ok');
+    });
 
-      const { result, redirectTo, agent } = await attempt('ana@ong.ro');
-      expect(result).toBe('application_not_added');
+    it('the account rules still refuse a super admin (no organization): journaled, the client only gets access_denied', async () => {
+      await linkApp();
+      const { userId } = await seedUser('super@ngohub.ro', {
+        role: 'super-admin',
+        orgId: null,
+      });
+      const { result, redirectTo, agent } = await attempt('super@ngohub.ro');
+      expect(result).toBe('no_organization');
       const back = await resume(agent, redirectTo);
       const sent = new URL(back.headers.location);
       expect(sent.searchParams.get('error')).toBe('access_denied');
@@ -759,76 +754,10 @@ describe('OIDC edge cases (N1–N11)', () => {
         `SELECT reason, client_id FROM auth_event WHERE user_id = $1 AND type = 'oidc.interaction.denied'`,
         [userId],
       );
-      expect(event).toEqual({
-        reason: 'application_not_added',
-        client_id: 'vic',
-      });
+      expect(event).toEqual({ reason: 'no_organization', client_id: 'vic' });
     });
 
-    it('added: an admin gets in; an employee needs the app from the admin; a restricted grant refuses', async () => {
-      const appId = await linkApp();
-      const { orgId } = await seedUser('admin@ong.ro');
-      const ongAppId = await addApp(orgId, appId);
-      // created after the switch: no Cognito id, checked by NGO Hub id
-      const { userId: emp } = await seedUser('emp@ong.ro', {
-        role: 'employee',
-        orgId,
-      });
-
-      expect((await attempt('admin@ong.ro')).result).toBe('ok');
-      expect((await attempt('emp@ong.ro')).result).toBe(
-        'application_not_granted',
-      );
-      await give(emp, ongAppId);
-      expect((await attempt('emp@ong.ro')).result).toBe('ok');
-      await ds.query(
-        `UPDATE user_ong_application SET status = 'restricted' WHERE user_id = $1`,
-        [emp],
-      );
-      expect((await attempt('emp@ong.ro')).result).toBe(
-        'application_not_granted',
-      );
-    });
-
-    it("the organization's link: pending, restricted and pending-removal each refuse with their reason", async () => {
-      const appId = await linkApp();
-      const { orgId } = await seedUser('ana@ong.ro');
-      const ongAppId = await addApp(orgId, appId, 'pending');
-      expect((await attempt('ana@ong.ro')).result).toBe('application_pending');
-      for (const [status, reason] of [
-        ['restricted', 'application_restricted'],
-        ['pending-removal', 'application_not_added'],
-        ['active', 'ok'],
-      ]) {
-        await ds.query(`UPDATE ong_application SET status = $1 WHERE id = $2`, [
-          status,
-          ongAppId,
-        ]);
-        expect((await attempt('ana@ong.ro')).result).toBe(reason);
-      }
-    });
-
-    it('the app disabled, or deleted (soft), by a super admin: refused as unavailable', async () => {
-      const appId = await linkApp();
-      const { orgId } = await seedUser('ana@ong.ro');
-      await addApp(orgId, appId);
-      await ds.query(
-        `UPDATE application SET status = 'disabled' WHERE id = $1`,
-        [appId],
-      );
-      expect((await attempt('ana@ong.ro')).result).toBe(
-        'application_unavailable',
-      );
-      await ds.query(
-        `UPDATE application SET status = 'active', deleted_on = now() WHERE id = $1`,
-        [appId],
-      );
-      expect((await attempt('ana@ong.ro')).result).toBe(
-        'application_unavailable',
-      );
-    });
-
-    it('an independent application has no NGO Hub login: no client is created for one, and an app switched to it refuses', async () => {
+    it('an independent application has no NGO Hub login: no client is created for one', async () => {
       const [{ id: independent }] = await ds.query(
         `INSERT INTO application (name, type, short_description, description, website)
          VALUES ('Link', 'independent', 'scurt', 'lung', 'https://link.test') RETURNING id`,
@@ -840,55 +769,6 @@ describe('OIDC edge cases (N1–N11)', () => {
           applicationId: independent,
         }),
       ).rejects.toThrow(/independent application has no NGO Hub login/);
-
-      const appId = await linkApp();
-      const { orgId } = await seedUser('ana@ong.ro');
-      await addApp(orgId, appId);
-      expect((await attempt('ana@ong.ro')).result).toBe('ok');
-      await ds.query(
-        `UPDATE application SET type = 'independent' WHERE id = $1`,
-        [appId],
-      );
-      expect((await attempt('ana@ong.ro')).result).toBe(
-        'application_unavailable',
-      );
-    });
-
-    it('a super admin: refused as having no organization', async () => {
-      await linkApp();
-      await seedUser('super@ngohub.ro', { role: 'super-admin', orgId: null });
-      expect((await attempt('super@ngohub.ro')).result).toBe('no_organization');
-    });
-
-    it('access withdrawn after an SSO: the next authorization is refused, the old access token stops working, no redirect loop', async () => {
-      const appId = await linkApp();
-      const { orgId } = await seedUser('ana@ong.ro');
-      const ongAppId = await addApp(orgId, appId);
-      const jar = request.agent(server());
-      const { verifier, auth } = await authorize(jar);
-      const token = await loginByLink(jar, 'ana@ong.ro');
-      const login = await finishInteraction(jar, uidOf(auth), token).expect(
-        200,
-      );
-      const back = await resume(jar, login.body.redirectTo);
-      const code = new URL(back.headers.location).searchParams.get('code');
-      const tokens = await exchange(jar, code, verifier).expect(200);
-      await me(tokens.body.access_token).expect(200);
-
-      await ds.query(
-        `UPDATE ong_application SET status = 'restricted' WHERE id = $1`,
-        [ongAppId],
-      );
-      // userinfo runs the same check
-      expect((await me(tokens.body.access_token)).status).not.toBe(200);
-      // the same browser, NGO Hub session still alive: one interaction, refused
-      const again = await attempt('ana@ong.ro', jar);
-      expect(again.result).toBe('application_restricted');
-      const end = await resume(jar, again.redirectTo);
-      expect(end.status).toBe(303);
-      expect(new URL(end.headers.location).searchParams.get('error')).toBe(
-        'access_denied',
-      );
     });
   });
 });

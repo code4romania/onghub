@@ -4,17 +4,12 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
-import { Application } from 'src/modules/application/entities/application.entity';
-import { OngApplication } from 'src/modules/application/entities/ong-application.entity';
-import { UserOngApplication } from 'src/modules/application/entities/user-ong-application.entity';
 import {
   APPLICATION_ERRORS,
   ONG_APPLICATION_ERRORS,
   USER_ONG_APPLICATION_ERRORS,
 } from 'src/modules/application/constants/application-error.constants';
 import { ApplicationStatus } from 'src/modules/application/enums/application-status.enum';
-import { ApplicationTypeEnum } from 'src/modules/application/enums/ApplicationType.enum';
 import { OngApplicationStatus } from 'src/modules/application/enums/ong-application-status.enum';
 import { UserOngApplicationStatus } from 'src/modules/application/enums/user-ong-application-status.enum';
 import { ApplicationService } from 'src/modules/application/services/application.service';
@@ -36,18 +31,8 @@ import { UserService } from './user.service';
 export enum AppAccessDenial {
   /** User or organization not active, or the user is gone. */
   ACCOUNT_INACTIVE = 'account_inactive',
-  /** A super admin: no organization, so no apps. */
+  /** A super admin: no organization. */
   NO_ORGANIZATION = 'no_organization',
-  /** The app was deleted or disabled by a super admin, or has no NGO Hub login (independent). */
-  APPLICATION_UNAVAILABLE = 'application_unavailable',
-  /** The organization never added the app, or asked to remove it. */
-  APPLICATION_NOT_ADDED = 'application_not_added',
-  /** A standalone app the organization asked for, not approved yet. */
-  APPLICATION_PENDING = 'application_pending',
-  /** A super admin restricted the app for this organization. */
-  APPLICATION_RESTRICTED = 'application_restricted',
-  /** An employee the organization's admin has not given this app. */
-  APPLICATION_NOT_GRANTED = 'application_not_granted',
 }
 
 @Injectable()
@@ -59,74 +44,29 @@ export class UserApplicationService {
     private readonly applicationService: ApplicationService,
     private readonly ongApplicationService: OngApplicationService,
     private readonly userOngApplicationService: UserOngApplicationService,
-    private readonly dataSource: DataSource,
   ) {}
 
   /**
-   * The rules of hasAccess (below) on NGO Hub's own ids, for the OIDC login:
-   * no Cognito id is involved, so users created after the switch are checked
-   * like everyone else, and the check outlives Cognito. `null` = allowed.
+   * Who may log in to a client app through NGO Hub (OIDC): any active user of
+   * an active organization (decision of 14 December 2026). The application
+   * rules of the old hasAccess (app added by the organization, given to the
+   * employee) no longer apply to OIDC logins, whatever application the client
+   * is linked to; `hasAccess` below keeps them for Cognito apps. `null` = allowed.
    *
    * `user` with its organization loaded (soft-deleted rows are absent).
-   * Without an applicationId (a client not linked to an application, e.g. VIC
-   * today) only the account rules apply.
    */
   public async accessDenial(
     user: User | null | undefined,
-    applicationId?: number | null,
   ): Promise<AppAccessDenial | null> {
     // 1. The user, active
     if (!user || user.status !== UserStatus.ACTIVE) {
       return AppAccessDenial.ACCOUNT_INACTIVE;
     }
-    // 2. Super admins have no organization and no apps
+    // 2. Super admins have no organization
     if (!user.organizationId) return AppAccessDenial.NO_ORGANIZATION;
     // 3. The organization, active (absent when deleted)
     if (user.organization?.status !== OrganizationStatus.ACTIVE) {
       return AppAccessDenial.ACCOUNT_INACTIVE;
-    }
-    if (!applicationId) return null;
-
-    // 4. The application exists, is active and logs in with NGO Hub (an
-    // independent one does not: organizations never add it)
-    const application = await this.dataSource
-      .getRepository(Application)
-      .findOne({ where: { id: applicationId } });
-    if (
-      !application ||
-      application.status !== ApplicationStatus.ACTIVE ||
-      application.type === ApplicationTypeEnum.INDEPENDENT
-    ) {
-      return AppAccessDenial.APPLICATION_UNAVAILABLE;
-    }
-
-    // 5. The organization added it and may use it
-    const ongApplication = await this.dataSource
-      .getRepository(OngApplication)
-      .findOne({
-        where: { applicationId, organizationId: user.organizationId },
-      });
-    switch (ongApplication?.status) {
-      case OngApplicationStatus.ACTIVE:
-        break;
-      case OngApplicationStatus.PENDING:
-        return AppAccessDenial.APPLICATION_PENDING;
-      case OngApplicationStatus.RESTRICTED:
-        return AppAccessDenial.APPLICATION_RESTRICTED;
-      default: // never added, removed, or removal asked for
-        return AppAccessDenial.APPLICATION_NOT_ADDED;
-    }
-
-    // 6. Employees need the app from their admin; admins have all the organization's apps
-    if (user.role !== Role.ADMIN) {
-      const grant = await this.dataSource
-        .getRepository(UserOngApplication)
-        .findOne({
-          where: { userId: user.id, ongApplicationId: ongApplication.id },
-        });
-      if (grant?.status !== UserOngApplicationStatus.ACTIVE) {
-        return AppAccessDenial.APPLICATION_NOT_GRANTED;
-      }
     }
     return null;
   }
@@ -171,9 +111,8 @@ export class UserApplicationService {
     }
 
     // 3. Check if the application exists and it's ACTIVE
-    const application = await this.applicationService.findOneByCognitoId(
-      cognitoApplicationId,
-    );
+    const application =
+      await this.applicationService.findOneByCognitoId(cognitoApplicationId);
 
     // 3.1. The application requested does not exist
     if (!application) {
