@@ -38,10 +38,8 @@ export class UserAccountSource implements OidcAccountSource {
       where: { id: Number(accountId) },
       relations: ['organization'],
     });
-    const denial = await this.userApplications.accessDenial(
-      user,
-      applicationId,
-    );
+    // Account rules only, for every client (decision of 14 December 2026).
+    const denial = await this.userApplications.accessDenial(user);
     return { user, denial };
   }
 

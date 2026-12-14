@@ -45,21 +45,20 @@ The login page and email name the client: "în VIC prin NGO Hub". A client linke
 
 New ones take `--name "VIC"`.
 
-## App access rules (O16)
+## Who may log in to a client app (O16)
 
-A client linked to an NGO Hub application (`oidc_client.application_id`, sent to the provider as the `application_id` client metadata) gets that application's access rules on every login. They are the rules of the old public `POST /hasAccess`, looked up by NGO Hub ids (`sub` = `user.id`, `application.id`) instead of Cognito ids, so they work for users created after the switch and outlive Cognito. `UserApplicationService.accessDenial` holds them; `findAccount` (every `/oidc/auth` and `/oidc/me`) and the interaction login call the same function, so one can never accept what the other refuses (that would be a redirect loop).
+Decision of 14 December 2026: **any active user of an active organization**, admin or employee, whatever application the client is linked to. `UserApplicationService.accessDenial` holds the rules; `findAccount` (every `/oidc/auth` and `/oidc/me`) and the interaction login call the same function, so one can never accept what the other refuses (that would be a redirect loop).
 
 | Rule | Refusal shown in NGO Hub (`denied`) |
 |---|---|
 | user active, organization active | `account_inactive` |
 | has an organization (super admins do not) | `no_organization` |
-| application exists (not soft-deleted), is `active` and not `independent` (an app without NGO Hub login, which organizations never add; no client can be created for one) | `application_unavailable` |
-| the organization added it (`ong_application` active) | `application_not_added` (none, or `pending-removal`), `application_pending`, `application_restricted` |
-| anyone but an admin needs it from the admin (`user_ong_application` active) | `application_not_granted` |
 
-The client still only gets `access_denied` (point 5). A client not linked to an application (VIC today) keeps the account rules only. Clients get no refresh tokens, so a withdrawn access takes effect at the next login through NGO Hub, and `/oidc/me` refuses at once; the app's own session is the app's to end. Deleting an application deletes its client (`ON DELETE CASCADE`); a soft-deleted one refuses as unavailable.
+The application rules of the old public `POST /hasAccess` (application active, added by the organization, given to the employee by the admin) **no longer apply to OIDC logins**: they were checked until this decision for clients linked to an application. The client app decides what the person gets (VIC: an NGO Hub admin joins or registers, an employee needs a VIC invite). `oidc_client.application_id` still names the client on the login page, and no client can be created for an independent application.
 
-`POST /hasAccess` is unchanged and still keyed on Cognito ids: it serves apps that log in with Cognito and goes away with Cognito. An app that moves to OIDC links its new client to its existing application row, and its organizations' links and employee grants carry over.
+The client still only gets `access_denied` (point 5). Clients get no refresh tokens, so a withdrawn access (user or organization made inactive) takes effect at the next login through NGO Hub, and `/oidc/me` refuses at once; the app's own session is the app's to end.
+
+`POST /hasAccess` is unchanged and still keyed on Cognito ids: it serves apps that log in with Cognito and goes away with Cognito.
 
 ## Verified
 

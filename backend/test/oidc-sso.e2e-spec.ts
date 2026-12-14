@@ -834,14 +834,9 @@ describe('SSO with NGO Hub: own login + OIDC provider on Postgres (O10)', () => 
         .expect(201);
       expect(rotated.body.clientSecret).not.toBe(created.body.clientSecret);
 
-      // The new secret is the one the token endpoint accepts. The client
-      // belongs to the application, so Ana's organization must have added it.
-      const anaId = await seedUser('ana@ong.ro');
-      await ds.query(
-        `INSERT INTO ong_application (organization_id, application_id, status)
-         SELECT organization_id, $2, 'active' FROM "user" WHERE id = $1`,
-        [anaId, id],
-      );
+      // The new secret is the one the token endpoint accepts. Any active
+      // user of an active organization logs in, app added or not (14 Dec).
+      await seedUser('ana@ong.ro');
       const flow = await authorize('ana@ong.ro', 'vic-app');
       const uid = new URL(flow.auth.headers.location).pathname.split('/').pop();
       const back = await loginAndConsent(flow.agent, uid, 'ana@ong.ro');

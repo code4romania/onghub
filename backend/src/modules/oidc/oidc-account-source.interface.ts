@@ -8,9 +8,8 @@ export interface OidcAccount {
 
 /**
  * Returns the account only when NGO Hub allows it to sign in to client apps:
- * user ACTIVE, has an organization, organization ACTIVE; for a client linked to
- * an application, also that application's access rules (decision 5, revised:
- * the rules of the old hasAccess, on NGO Hub ids). `undefined` otherwise.
+ * user ACTIVE, has an organization, organization ACTIVE, for every client
+ * (decision of 14 December 2026: no application rules). `undefined` otherwise.
  */
 /** The `organization` claim (plan 3.2), read live on every call. */
 export interface OrganizationClaim {
@@ -31,9 +30,8 @@ export interface OrganizationClaim {
 
 export interface OidcAccountSource {
   /**
-   * With an applicationId (the client belongs to an NGO Hub application), the
-   * app's access rules apply too: active app, added by the organization,
-   * given to the user if an employee.
+   * `applicationId` (the client's NGO Hub application) is accepted but no
+   * longer restricts the login: the account rules alone decide.
    */
   findActive(
     accountId: string,
